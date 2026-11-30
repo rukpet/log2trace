@@ -23,6 +23,16 @@ export interface DetailPanelHandlers {
   onReturn(): void;
 }
 
+/** What the panel shows besides the model. */
+export interface DetailOptions {
+  /** The accessible name of the panel; "Span details" by default. */
+  readonly label?: string;
+  /** Controls to put between the heading and the sections. */
+  readonly actions?: readonly HTMLElement[];
+}
+
+const SPAN_LABEL = 'Span details';
+
 /** The panel and its behaviour. */
 export class DetailPanel {
   readonly element: HTMLElement;
@@ -31,7 +41,7 @@ export class DetailPanel {
 
   constructor(handlers: DetailPanelHandlers) {
     this.handlers = handlers;
-    this.element = h('aside', { class: styles.detail, 'aria-label': 'Span details', tabindex: -1, hidden: true });
+    this.element = h('aside', { class: styles.detail, 'aria-label': SPAN_LABEL, tabindex: -1, hidden: true });
     this.element.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
@@ -63,8 +73,9 @@ export class DetailPanel {
    *
    * @param key - Identifies what is shown; nothing is rebuilt while it stays the same.
    * @param model - The description, or `null` for nothing selected.
+   * @param options - What else the panel shows and how it is named.
    */
-  show(key: string | null, model: InfoModel | null): void {
+  show(key: string | null, model: InfoModel | null, options: DetailOptions = {}): void {
     if (key === null || model === null) {
       const hadFocus = this.hasFocus();
       this.shownKey = null;
@@ -79,7 +90,8 @@ export class DetailPanel {
     const hadFocus = this.hasFocus();
     const close = h('button', { class: [styles.button, styles.detailClose], type: 'button', 'aria-label': 'Close details' }, '×');
     close.addEventListener('click', () => this.handlers.onClose());
-    this.element.replaceChildren(close, ...renderInfoHeader(model), ...renderSections(model));
+    this.element.setAttribute('aria-label', options.label ?? SPAN_LABEL);
+    this.element.replaceChildren(close, ...renderInfoHeader(model), ...(options.actions ?? []), ...renderSections(model));
     // rebuilding drops the focused child, so the panel itself keeps the focus
     if (hadFocus) this.element.focus({ preventScroll: true });
   }

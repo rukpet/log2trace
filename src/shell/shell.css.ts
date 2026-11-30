@@ -41,6 +41,17 @@ export const button = style({
   },
 });
 
+/** The marker on the "Mapping" button that asks for a second look. */
+export const mappingMarker = style({
+  display: 'inline-block',
+  width: 6,
+  height: 6,
+  marginLeft: 6,
+  borderRadius: '50%',
+  background: vars.color.accent,
+  verticalAlign: 'middle',
+});
+
 export const readout = style({
   minWidth: 44,
   textAlign: 'center',
@@ -103,6 +114,27 @@ export const detail = style({
 });
 
 export const detailClose = style({ float: 'right' });
+
+/** The button that copies the mapping as attributes, its feedback and the text shown when copying is not possible. */
+export const copyActions = style({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 });
+export const copyFeedback = style({ color: vars.color.textMuted });
+export const copyText = style({
+  boxSizing: 'border-box',
+  width: '100%',
+  font: 'inherit',
+  fontFamily: vars.font.mono,
+  fontSize: 11,
+  color: vars.color.text,
+  background: vars.color.surface,
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: 4,
+  padding: 6,
+  resize: 'vertical',
+  selectors: {
+    '&[hidden]': { display: 'none' },
+    '&:focus-visible': { outline: `2px solid ${vars.color.accent}`, outlineOffset: 1 },
+  },
+});
 
 export const section = style({
   marginTop: 12,

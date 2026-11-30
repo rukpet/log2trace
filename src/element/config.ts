@@ -41,6 +41,8 @@ export interface TraceVisualizerConfig extends Partial<TransformConfig> {
   autoFetch?: boolean;
   /** The filter fields. */
   filterConfigs?: FilterFieldConfig[];
+  /** Infer the mapping of raw logs from their contents when it is missing or incomplete. Fields that are set always win. */
+  autoMapping?: boolean;
 }
 
 /** What can be read from: an element, or anything shaped like one. */
@@ -170,6 +172,7 @@ export function readConfig(source: AttributeSource): TraceVisualizerConfig {
   set('detailPanelWidth', str('detail-panel-width'));
   set('kindColors', json('kind-colors') ?? json('color-scheme'));
   set('autoFetch', bool('auto-fetch'));
+  set('autoMapping', bool('auto-mapping'));
   return config;
 }
 

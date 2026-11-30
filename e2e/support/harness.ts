@@ -140,6 +140,17 @@ async function createHarnessServer(): Promise<{ url: string; close: () => Promis
         return;
       }
 
+      // plain logs without a mapping: the fintech demo (21 spans) and the big one (94 spans)
+      const demoLogFiles: Readonly<Record<string, string>> = {
+        '/fixtures/fintech-logs.json': path.join('demo', 'data', 'fintech-logs.json'),
+        '/fixtures/demo-logs.json': path.join('demo', 'logs.json'),
+      };
+      if (pathname in demoLogFiles) {
+        res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
+        res.end(await fs.readFile(path.join(ROOT_DIR, demoLogFiles[pathname])));
+        return;
+      }
+
       if (pathname === '/fixtures/slow-trace.json') {
         const delayMs = Math.min(2000, Math.max(50, Number(searchParams.get('delay') ?? '300')));
         await new Promise((resolve) => setTimeout(resolve, delayMs));

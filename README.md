@@ -67,6 +67,30 @@ Point the element at an array of JSON log records and describe your schema with 
 
 Each original log line is preserved as an OpenTelemetry event on its corresponding span, so clicking any span reveals the underlying log entries.
 
+### 3. Let the Library Find the Mapping
+
+Add `auto-mapping` and the element works out the fields from the log contents (no span ids needed), then draws the trace:
+
+```html
+<trace-visualizer data-url="./logs.json" auto-mapping></trace-visualizer>
+```
+
+* Attributes you set always win; the missing fields are inferred around them. A complete mapping is used as it is, with no inference.
+* The mapping is inferred once per dataset. Reloads through filters or `fetchCallback` reuse it until a mapping attribute or `auto-mapping` changes; loading other data (`data-url`, `loadTraceData`, `loadAndTransform`, `logData`) infers again.
+* A **Mapping** button appears in the toolbar when a field was inferred. It opens a view-only panel with the field, its confidence and the reason for each choice, the runners-up and any warnings, plus **Copy as attributes** to pin the mapping in your markup. The button carries a marker when there are warnings or a low-confidence choice.
+* `mapping-applied` fires after inference with `detail: { config, choices, warnings, source }` (`source` is `"heuristic"`); the `mapping` property returns the same result, or `null` when nothing was inferred.
+
+Without `auto-mapping`, logs that have no (complete) mapping are not guessed at. Instead of a confusing error the status shows a message such as:
+
+```
+Error: These look like plain logs without a complete mapping. Add the auto-mapping attribute, or set these attributes:
+trace-id-field="trace.id"
+span-group-fields="service.name,operation"
+...
+```
+
+The attributes are the ones inference would use, ready to copy.
+
 ---
 
 ## Multi-View Visualization
@@ -137,6 +161,14 @@ visualizer.logData = {
     timestampField: 'timestamp',
   },
 };
+
+// With auto-mapping, the config is optional and the result is inspectable
+visualizer.autoMapping = true;
+visualizer.logData = { logs: myLogsArray };
+visualizer.mapping; // { config, choices, quality, warnings }, or null
+visualizer.addEventListener('mapping-applied', (event) => {
+  console.log(event.detail.config, event.detail.warnings);
+});
 
 // Programmatic navigation & selection
 visualizer.selectSpan('span-id-123', { reveal: true });

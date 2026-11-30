@@ -11,7 +11,9 @@
  * restores it when the tab is shown again.
  *
  * Data comes from `traceData`, `logData`, `data-url` (OTel trace data, or raw logs when the
- * transform attributes are given) or from external filters and `fetchCallback`. Configuration is
+ * transform attributes are given) or from external filters and `fetchCallback`. With `auto-mapping`,
+ * raw logs without a complete mapping get one inferred from their contents (once; the "Mapping"
+ * button shows what was chosen, and `mapping-applied` and `mapping` report it). Configuration is
  * the set of attributes and `<trace-filter>` and `<span-kind-rule>` children, plus `theme`
  * (`light`, `dark`, default follows the page), `wheel-zoom`, `gutter-width`, `kind-colors`, and
  * `view` (the current view). The available views, their order, optional tab labels, initial
@@ -25,20 +27,20 @@ import {
   Slice,
   SpanKind,
   createTraceStore,
+  describeMapping,
   describeSpan,
   spanKindName,
   touches,
-  transformLogs,
   type ChangeSet,
   type FetchCallback,
   type LogEntry,
+  type MappingResult,
   type SpanId,
   type TimeWindow,
   type TraceData,
   type TraceStore,
   type TransformConfig,
 } from '../core/index.ts';
-import { measure } from '../core/instrumentation.ts';
 import type { SpanIndex } from '../core/span-index.ts';
 import * as a11yStyles from '../kit/a11y.css.ts';
 import { h } from '../kit/dom.ts';
@@ -60,6 +62,8 @@ import type { ViewOptions } from '../kit/view-options.ts';
 import { DetailPanel } from '../shell/detail.ts';
 import { FilterBar } from '../shell/filter-bar.ts';
 import { createLegend } from '../shell/legend.ts';
+import { attributeString, wasInferred } from '../shell/mapping-model.ts';
+import { createCopyAttributes, createMappingButton, type MappingButton } from '../shell/mapping-panel.ts';
 import * as shellStyles from '../shell/shell.css.ts';
 import { createToolbar, type Toolbar } from '../shell/toolbar.ts';
 import { Tooltip } from '../shell/tooltip.ts';
@@ -73,8 +77,9 @@ import type { WaterfallController } from '../views/waterfall/controller.ts';
 import type { PainterStats, WaterfallPainter } from '../views/waterfall/paint/dom.ts';
 import { WaterfallView, waterfallDefinition } from '../views/waterfall/view.ts';
 import { isTransformReady, kindColorOverrides, mergeConfig, readConfig, readViews, type TraceVisualizerConfig } from './config.ts';
-import { fetchJson, payloadToIndex } from './data-source.ts';
+import { fetchJson, indexLogs, payloadToIndex } from './data-source.ts';
 import { FilterController } from './filter-controller.ts';
+import { MappingError, MappingState, mappingSource } from './mapping-state.ts';
 import * as styles from './element.css.ts';
 
 registerView(waterfallDefinition);
@@ -91,8 +96,11 @@ styleSheet.replaceSync(componentCss);
 export interface LogDataInput {
   /** Raw JSON log records to transform into OpenTelemetry spans. */
   readonly logs: LogEntry[];
-  /** Field mappings and classification rules used by `transformLogs`. */
-  readonly config: TransformConfig;
+  /**
+   * Field mappings and classification rules used by `transformLogs`. Optional with `auto-mapping`: the
+   * mapping is then inferred around the fields the attributes set.
+   */
+  readonly config?: TransformConfig;
 }
 
 /** Options of {@link TraceVisualizerElement.selectSpan}. */
@@ -112,7 +120,7 @@ const OBSERVED = [
   'trace-id-field', 'span-group-fields', 'span-name-field', 'service-name-field', 'timestamp-field',
   'end-time-field', 'parent-span-id-field', 'parent-span-lookup-fields', 'span-id-field', 'status-code-field', 'default-span-kind',
   'height', 'span-height', 'span-padding', 'gutter-width', 'show-legend', 'full-width', 'detail-panel-width',
-  'kind-colors', 'color-scheme', 'auto-fetch',
+  'kind-colors', 'color-scheme', 'auto-fetch', 'auto-mapping',
 ];
 
 /** What the status message says, or nothing when the view is showing data. */
@@ -120,6 +128,8 @@ interface Status {
   readonly kind: 'loading' | 'required' | 'error' | 'empty' | 'no-match';
   readonly text: string;
   readonly spinner?: boolean;
+  /** Lines to show below the text as code. */
+  readonly detail?: string;
 }
 
 /** The view being shown. */
@@ -152,6 +162,12 @@ export class TraceVisualizerElement extends HTMLElement {
   private readonly tooltip = new Tooltip();
   private readonly detail: DetailPanel;
   private readonly filters: FilterController<FilterBar>;
+  private readonly mappingButton: MappingButton;
+  /** The mapping inference chose for the logs on screen, and when to choose again. */
+  private readonly mappingState = new MappingState((result) => this.mappingChanged(result));
+  /** Whether the detail panel shows the mapping rather than the selected span. */
+  private showingMapping = false;
+  private mappingVersion = 0;
   private readonly instance = ++instances;
   private toolbar: Toolbar | null = null;
   private connected: Connected | null = null;
@@ -185,9 +201,13 @@ export class TraceVisualizerElement extends HTMLElement {
     this.live = h('div', { class: a11yStyles.visuallyHidden, role: 'status', 'aria-live': 'polite' });
     this.stage = h('div', { class: styles.stage, id: panelId, role: 'tabpanel' }, this.surface, this.message, this.tooltip.element, this.live);
     this.detail = new DetailPanel({
-      onClose: () => this.shared.setSelection([], { origin: 'shell' }),
+      onClose: () => {
+        if (this.showingMapping) this.closeMapping();
+        else this.shared.setSelection([], { origin: 'shell' });
+      },
       onReturn: () => this.active?.view.focus?.(),
     });
+    this.mappingButton = createMappingButton(() => (this.showingMapping ? this.closeMapping() : this.openMapping()));
     this.tabs = createViewTabs((id) => { this.view = id; }, panelId);
     this.toolbarSlot = h('div', { class: styles.toolbarSlot });
 
@@ -202,6 +222,7 @@ export class TraceVisualizerElement extends HTMLElement {
         fetchCallback: () => this.fetchCallbackValue,
         dispatch: (type, detail) => this.emit(type, detail),
         statusChanged: () => this.renderStatus(),
+        mapping: this.mappingState,
       },
       (events) => new FilterBar(events),
     );
@@ -220,13 +241,48 @@ export class TraceVisualizerElement extends HTMLElement {
   /** Show a pre-built OTel trace. */
   set traceData(data: TraceData) {
     this.loadToken++;
-    this.accept(payloadToIndex(data, {}));
+    this.accept(payloadToIndex(data, {}, this.mappingState));
   }
 
-  /** Transform raw logs with a config and show the result. */
+  /**
+   * Transform raw logs with a config and show the result. Without a `config` (with `auto-mapping`) the
+   * mapping is inferred around the fields the attributes set; without `auto-mapping` the status says
+   * which attributes to set.
+   */
   set logData(input: LogDataInput) {
     this.loadToken++;
-    this.accept(payloadToIndex(measure('transformLogs', () => transformLogs(input.logs, input.config)), {}));
+    if (input.config !== undefined && isTransformReady(input.config)) {
+      this.mappingState.clear();
+      this.accept(indexLogs(input.logs, input.config));
+      return;
+    }
+    // New logs may have another shape: infer again, around the attributes plus any partial config given.
+    this.mappingState.invalidate();
+    try {
+      this.accept(payloadToIndex(input.logs, { ...this.config, ...input.config }, this.mappingState));
+    } catch (error) {
+      if (!(error instanceof MappingError)) throw error;
+      this.shared.setPhase('error', error.message);
+    }
+  }
+
+  /** Whether logs without a (complete) mapping get one inferred from their contents. Reflects the `auto-mapping` attribute. */
+  get autoMapping(): boolean {
+    return this.config.autoMapping === true;
+  }
+
+  /** Turn `auto-mapping` on or off (the attribute follows). */
+  set autoMapping(value: boolean) {
+    this.toggleAttribute('auto-mapping', value);
+  }
+
+  /**
+   * The mapping inference applied to the logs on screen: the config, the choice and reason for each
+   * field, the quality of a trial run and the warnings. `null` when the page set the whole mapping or
+   * the data is not raw logs. The same value `mapping-applied` carries.
+   */
+  get mapping(): MappingResult | null {
+    return this.mappingState.result;
   }
 
   /**
@@ -240,6 +296,8 @@ export class TraceVisualizerElement extends HTMLElement {
 
   /** Merge programmatic configuration fields over attribute-derived defaults (`undefined` restores the attribute value). */
   set config(config: TraceVisualizerConfig) {
+    // Turning auto-mapping off and on again through the property starts over, as the attribute does.
+    if ('autoMapping' in config && config.autoMapping !== this.programmatic.autoMapping) this.mappingState.invalidate();
     for (const key of Object.keys(config) as Array<keyof TraceVisualizerConfig>) {
       if (config[key] === undefined) delete this.programmatic[key];
       else (this.programmatic as Record<string, unknown>)[key] = config[key];
@@ -420,7 +478,10 @@ export class TraceVisualizerElement extends HTMLElement {
 
   /** Custom Element lifecycle hook invoked when an observed HTML attribute changes. */
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
-    if (oldValue === newValue || this.connected === null) return;
+    if (oldValue === newValue) return;
+    // another source of logs, or inference switched on or off: the next load maps the logs again
+    if (name === 'auto-mapping' || name === 'data-url') this.mappingState.invalidate();
+    if (this.connected === null) return;
     switch (name) {
       case 'theme':
         this.refreshTheme();
@@ -586,7 +647,7 @@ export class TraceVisualizerElement extends HTMLElement {
     const view = definition.create();
     this.active = { definition, view };
     view.mount(this.surface, this.viewContext(definition));
-    this.toolbar = createToolbar(view.commands(), [this.legend]);
+    this.toolbar = createToolbar(view.commands(), [this.legend, this.mappingButton.element]);
     this.toolbarSlot.replaceChildren(this.toolbar.element);
     this.tabs.setActive(id);
     this.syncLegend();
@@ -669,13 +730,66 @@ export class TraceVisualizerElement extends HTMLElement {
 
   private async loadFrom(url: string, transform: TransformConfig | undefined): Promise<void> {
     const token = ++this.loadToken;
+    // Another URL can bring logs of another shape, so an inferred mapping is worked out again; only
+    // reloads through filters and `fetchCallback` reuse it.
+    this.mappingState.invalidate();
     this.shared.setPhase('loading');
     try {
       const payload = await fetchJson<TraceData | LogEntry[]>(url);
-      if (token === this.loadToken) this.accept(payloadToIndex(payload, transform ?? {}));
+      if (token === this.loadToken) this.accept(payloadToIndex(payload, this.loadConfig(payload, transform), this.mappingState));
     } catch (error) {
       if (token === this.loadToken) this.shared.setPhase('error', error instanceof Error ? error.message : 'Failed to load trace data');
     }
+  }
+
+  /**
+   * The configuration to index a payload with. A complete `transform` is used as given. Raw logs
+   * without one are mapped from the element's configuration (inference with `auto-mapping`, else the
+   * message that lists the attributes to set), with whatever fields `transform` has on top. Anything
+   * else is trace data.
+   */
+  private loadConfig(payload: TraceData | LogEntry[], transform: TransformConfig | undefined): TraceVisualizerConfig {
+    if (transform !== undefined && isTransformReady(transform)) return transform;
+    return Array.isArray(payload) ? { ...this.config, ...transform } : (transform ?? {});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mapping
+  // ---------------------------------------------------------------------------
+
+  /** The applied mapping changed: the button, the panel if it is open, and the page. */
+  private mappingChanged(result: MappingResult | null): void {
+    const inferred = result !== null && wasInferred(result);
+    this.mappingButton.set(inferred ? result : null);
+    if (inferred) this.mappingVersion++;
+    if (this.showingMapping) {
+      if (inferred) this.renderMapping(result);
+      else this.closeMapping();
+    }
+    if (inferred) {
+      this.emit('mapping-applied', { config: result.config, choices: result.choices, warnings: result.warnings, source: mappingSource(result) });
+    }
+  }
+
+  /** Show the mapping in the detail panel, in place of the selected span. */
+  private openMapping(): void {
+    if (this.mappingState.result === null) return;
+    this.showingMapping = true;
+    this.mappingButton.setExpanded(true);
+    this.renderMapping(this.mappingState.result);
+    this.detail.focus();
+  }
+
+  /** Go back to the details of the selected span, or hide the panel when nothing is selected. */
+  private closeMapping(): void {
+    this.showingMapping = false;
+    this.mappingButton.setExpanded(false);
+    this.renderSelection();
+  }
+
+  private renderMapping(result: MappingResult): void {
+    const actions = result.config === null ? [] : [createCopyAttributes(attributeString(result.config))];
+    this.detail.show(`mapping:${this.mappingVersion}`, describeMapping(result), { label: 'Mapping', actions });
   }
 
   private emit(type: string, detail: unknown): void {
@@ -694,6 +808,9 @@ export class TraceVisualizerElement extends HTMLElement {
       if (touches(change, Slice.Filter)) this.announceMatches();
     }
     if (touches(change, Slice.Selection)) {
+      // selecting a span replaces the mapping panel; the Mapping button brings it back
+      this.showingMapping = false;
+      this.mappingButton.setExpanded(false);
       this.renderSelection();
       if (change.origin !== API_ORIGIN && !this.apiSelecting) this.announceSelection();
     }
@@ -724,7 +841,11 @@ export class TraceVisualizerElement extends HTMLElement {
     if (this.filters.fetching) return { kind: 'loading', text: 'Loading traces...', spinner: true };
     if (this.filters.model.requiredUnfilled()) return { kind: 'required', text: 'Fill in required fields to load traces' };
     if (data.phase === 'loading') return { kind: 'loading', text: 'Loading trace data...', spinner: true };
-    if (data.phase === 'error') return { kind: 'error', text: `Error: ${data.error ?? 'Failed to load trace data'}` };
+    if (data.phase === 'error') {
+      // the lines after the first (the attributes to set for logs without a mapping) are shown as code
+      const [first, ...rest] = (data.error ?? 'Failed to load trace data').split('\n');
+      return { kind: 'error', text: `Error: ${first}`, ...(rest.length > 0 && { detail: rest.join('\n') }) };
+    }
     if (data.index.size === 0) return { kind: 'empty', text: 'No trace data loaded. Set the data-url attribute or use the traceData property.' };
     if (matched !== null && matched.size === 0) return { kind: 'no-match', text: 'No spans match current filters' };
     return null;
@@ -732,13 +853,13 @@ export class TraceVisualizerElement extends HTMLElement {
 
   private renderStatus(): void {
     const status = this.status();
-    const key = status === null ? '' : `${status.kind}|${status.text}`;
+    const key = status === null ? '' : `${status.kind}|${status.text}|${status.detail ?? ''}`;
     if (key === this.statusKey) return;
     this.statusKey = key;
 
     this.message.hidden = status === null;
     this.message.classList.toggle(styles.messageError, status?.kind === 'error');
-    this.message.replaceChildren(...(status === null ? [] : [h('div', null, status.spinner === true && h('span', { class: shellStyles.spinner }), status.text)]));
+    this.message.replaceChildren(...(status === null ? [] : [h('div', { class: styles.messageBody }, status.spinner === true && h('span', { class: shellStyles.spinner }), status.text, status.detail !== undefined && h('pre', { class: styles.messageDetail }, status.detail))]));
   }
 
   private renderSelection(): void {

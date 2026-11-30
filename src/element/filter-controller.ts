@@ -17,6 +17,7 @@ import { buildSpanIndex } from '../core/span-index.ts';
 import type { TraceStore } from '../core/store.ts';
 import type { TraceVisualizerConfig } from './config.ts';
 import { fetchFiltered, payloadToIndex, type FetchLike } from './data-source.ts';
+import type { MappingState } from './mapping-state.ts';
 
 /** What the controller needs of the filter bar. */
 export interface FilterBarLike {
@@ -41,6 +42,8 @@ export interface FilterHost {
   /** The state the status message depends on (fetching, required fields) changed. */
   statusChanged(): void;
   readonly fetchImpl?: FetchLike;
+  /** The applied mapping, so that a fetch reuses what inference chose for the first load. */
+  readonly mapping?: MappingState;
 }
 
 /** The index of nothing, shown while required filters are unfilled and after a failed fetch. */
@@ -136,11 +139,12 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
         callback: this.host.fetchCallback(),
         fetchImpl: this.host.fetchImpl,
       });
-      if (payload !== null && token === this.fetchToken) this.host.store.setData(payloadToIndex(payload, config));
+      if (payload !== null && token === this.fetchToken) this.host.store.setData(payloadToIndex(payload, config, this.host.mapping));
     } catch (error) {
       if (token === this.fetchToken) {
         // Same as a failed `data-url` load: the status message shows the error, not "No trace data loaded".
         this.host.store.setData(emptyIndex());
+        this.host.mapping?.clear();
         this.host.store.setPhase('error', error instanceof Error ? error.message : 'Failed to load trace data');
       }
     } finally {
