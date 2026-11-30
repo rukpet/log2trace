@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getField, transformLogs } from '../src/core/transform.ts';
+import { getField, transformLogs, tryParseTimestampNano } from '../src/core/transform.ts';
 import { buildSpanIndex } from '../src/core/span-index.ts';
 import {
   SpanKind,
@@ -58,6 +58,68 @@ test('getField walks dot paths and stringifies object leaves', () => {
   assert.equal(getField(log, 'text.missing.deeper'), undefined);
   assert.equal(getField(log, 'text.nested'), '[object Object]');
   assert.equal(getField(log, 'list'), '1,2');
+});
+
+test('getField reads keys that contain dots, at the root and at a nested level', () => {
+  assert.equal(getField({ 'service.name': 'api' }, 'service.name'), 'api');
+  assert.equal(getField({ resource: { 'service.name': 'api' } }, 'resource.service.name'), 'api');
+  assert.equal(getField({ 'resource.service.name': 'api' }, 'resource.service.name'), 'api');
+  assert.equal(getField({ 'a.b': { 'c.d': 7 } }, 'a.b.c.d'), 7);
+  assert.equal(getField({ 'service.name': { id: 1 } }, 'service.name'), '[object Object]');
+});
+
+test('getField prefers the nested path over a key with dots', () => {
+  const log = { 'service.name': 'flat', service: { name: 'nested' } };
+  assert.equal(getField(log, 'service.name'), 'nested');
+  assert.equal(getField({ 'a.b': 'flat', a: { c: 1 } }, 'a.b'), 'flat', 'the nested path misses, so the dotted key is used');
+});
+
+test('getField returns undefined when neither the nested path nor a dotted key exists', () => {
+  assert.equal(getField({ service: { id: 1 } }, 'service.name'), undefined);
+  assert.equal(getField({ 'service.id': 1 }, 'service.name'), undefined);
+  assert.equal(getField({ resource: { 'service.id': 1 } }, 'resource.service.name'), undefined);
+  assert.equal(getField({}, 'name'), undefined);
+  assert.equal(getField({ name: null } as object, 'name'), undefined);
+});
+
+test('transformLogs accepts keys with dots as mapped fields', () => {
+  const logs = [
+    { 'trace.id': 't1', 'service.name': 'api', op: 'a', ts: '2026-01-01T00:00:00.000Z' },
+    { 'trace.id': 't1', 'service.name': 'db', op: 'b', ts: '2026-01-01T00:00:00.010Z' },
+  ];
+  const traceData = transformLogs(logs, {
+    traceIdField: 'trace.id', serviceNameField: 'service.name', spanNameField: 'op', timestampField: 'ts',
+  });
+  assert.deepEqual(allSpans(traceData).map((s) => s.name).sort(), ['a', 'b']);
+  assert.deepEqual(traceData.resourceSpans.map((rs) => rs.resource.attributes[0].value.stringValue).sort(), ['api', 'db']);
+});
+
+test('tryParseTimestampNano agrees with the transform on parsable values and gives undefined on the rest', () => {
+  const parsable: Array<[string | number, bigint]> = [
+    [1_500, 1_500_000_000n],                                  // small numbers stay relative milliseconds
+    [1_700_000_000_123, 1_700_000_000_123_000_000n],          // epoch millis (below 1e14)
+    [99_999_999_999_999, 99_999_999_999_999_000_000n],        // still millis
+    [1_700_000_000_123_456, 1_700_000_000_123_456_000n],      // epoch micros (from 1e14)
+    [1_700_000_000_123_456_789, 1_700_000_000_123_456_768n],  // epoch nanos as a double (from 1e17)
+    ['1700000000123', 1_700_000_000_123_000_000n],
+    ['1700000000123456', 1_700_000_000_123_456_000n],
+    ['1700000000123456789', 1_700_000_000_123_456_789n],
+    ['2026-01-15T10:00:00.025Z', 1_768_471_200_025_000_000n],
+    ['2026-01-15T10:00:00.025', 1_768_471_200_025_000_000n],
+    ['26/02/2026 05:37:21.148 AM', 1_772_084_241_148_000_000n],
+  ];
+  for (const [value, nanos] of parsable) assert.equal(tryParseTimestampNano(value), nanos, String(value));
+
+  for (const value of ['', 'not a time', 'OK', undefined, true, null as never, Number.NaN]) {
+    assert.equal(tryParseTimestampNano(value), undefined, String(value));
+  }
+});
+
+test('transformLogs keeps reading an unparsable timestamp as 0', () => {
+  const traceData = transformLogs([{ id: 't1', svc: 's', op: 'a', ts: 'not a time' }], {
+    traceIdField: 'id', serviceNameField: 'svc', spanNameField: 'op', timestampField: 'ts',
+  });
+  assert.equal(allSpans(traceData)[0].startTimeUnixNano, '0');
 });
 
 test('SpanKind is an enum with a reverse lookup', () => {

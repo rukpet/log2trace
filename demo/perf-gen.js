@@ -617,7 +617,11 @@ const FLAT_ACTIONS = [
   'validatePayment', 'checkInventory', 'sendNotification', 'logEvent', 'updateCache',
 ];
 
-/** Same shape as benchmark.html's generateLogs(); `duration` uses the seeded RNG instead of Math.random(). */
+/**
+ * Same shape as the old benchmark.html's generateLogs(), plus an `errorCode` field (1 on every 10th record) that
+ * `FLAT_TRANSFORM_CONFIG` uses as its status field; `duration` uses the seeded RNG instead of Math.random().
+ * Baselines recorded before `errorCode` existed had every span marked as an error.
+ */
 export function generateFlatLogs(count, seed = 1) {
   const rng = mulberry32(seed);
   const logs = [];
@@ -638,19 +642,24 @@ export function generateFlatLogs(count, seed = 1) {
       requestId: `req-${traceIdx}-${serviceIdx}`,
       duration: rng() * 100,
       statusCode: i % 10 === 0 ? 500 : 200,
+      errorCode: i % 10 === 0 ? 1 : 0,
     });
   }
   return logs;
 }
 
-/** TransformConfig that benchmark.html feeds to transformLogs(). */
+/**
+ * TransformConfig that benchmark.html feeds to transformLogs().
+ * `statusCodeField` is an error-code field (non-zero marks the span as an error), so it
+ * points at `errorCode` (0 or 1), not at the HTTP `statusCode`, which is never 0.
+ */
 export const FLAT_TRANSFORM_CONFIG = Object.freeze({
   traceIdField: 'traceId',
   spanGroupFields: ['service', 'action'],
   spanNameField: 'action',
   serviceNameField: 'service',
   timestampField: 'timestamp',
-  statusCodeField: 'statusCode',
+  statusCodeField: 'errorCode',
 });
 
 // ---------------------------------------------------------------------------

@@ -5,11 +5,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTraceStore } from '../../src/core/store.ts';
-import type { FetchCallback, FilterFieldConfig, FilterSource, FilterValue } from '../../src/core/config.ts';
+import type { FetchCallback, FilterFieldConfig, FilterSource, FilterValue, LogEntry } from '../../src/core/config.ts';
 import type { TraceData } from '../../src/core/otel/trace.ts';
 import type { FilterModel } from '../../src/core/filter-model.ts';
 import type { TraceVisualizerConfig } from '../../src/element/config.ts';
 import { FilterController, type FilterBarEvents, type FilterBarLike } from '../../src/element/filter-controller.ts';
+import { MappingState } from '../../src/element/mapping-state.ts';
 import { demoOtelIndex, readDemoJson } from '../support/demo-data.ts';
 
 function filter(partial: Partial<FilterFieldConfig> & Pick<FilterFieldConfig, 'field' | 'type' | 'source'>): FilterFieldConfig {
@@ -44,7 +45,7 @@ interface Rig {
   callback: FetchCallback | null;
 }
 
-function rig(config: TraceVisualizerConfig): Rig {
+function rig(config: TraceVisualizerConfig, mapping?: MappingState): Rig {
   const store = createTraceStore({ schedule: () => undefined });
   store.setData(demoOtelIndex());
   const payload = readDemoJson('otel-trace.json') as TraceData;
@@ -66,6 +67,7 @@ function rig(config: TraceVisualizerConfig): Rig {
       statusChanged: () => {
         r.statusChanges++;
       },
+      mapping,
     },
     (events) => {
       bar = new FakeBar(events);
@@ -146,7 +148,7 @@ test('a required external filter without a value empties the data and fetches no
   assert.equal(r.controller.model.requiredUnfilled(), true);
 });
 
-test('a failed fetch leaves no data and no spinner', async () => {
+test('a failed fetch leaves no data and no spinner, and reports the error', async () => {
   const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] });
   r.callback = async () => {
     throw new Error('boom');
@@ -156,6 +158,26 @@ test('a failed fetch leaves no data and no spinner', async () => {
   await settle();
   assert.equal(r.store.state.data.index.size, 0);
   assert.equal(r.controller.fetching, false);
+  assert.equal(r.store.state.data.phase, 'error');
+  assert.equal(r.store.state.data.error, 'boom');
+});
+
+test('a later successful fetch clears the error', async () => {
+  const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] });
+  const answer = r.callback;
+  r.callback = async () => {
+    throw new Error('boom');
+  };
+  r.controller.configure();
+  user(r, 'q', 'external', 'x');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'error');
+
+  r.callback = answer;
+  user(r, 'q', 'external', 'y');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'ready');
+  assert.equal(r.store.state.data.error, undefined);
 });
 
 test('the answer of a superseded fetch is dropped', async () => {
@@ -191,6 +213,39 @@ test('new data fills auto dropdown options and re-applies the local filter', () 
   r.store.setData(demoOtelIndex());
   r.controller.refresh();
   assert.ok(r.store.state.matched !== null, 'the filter is still applied to the new data');
+});
+
+test('logs from a fetch are mapped once with auto-mapping: later fetches reuse the mapping', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const applied: unknown[] = [];
+  const mapping = new MappingState((result) => applied.push(result));
+  const r = rig({ dataUrl: '/api', autoMapping: true, filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, mapping);
+  r.callback = async () => logs;
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  await settle();
+  assert.equal(r.store.state.data.index.size, 21);
+  assert.equal(applied.length, 1);
+  assert.equal(mapping.result, applied[0]);
+
+  user(r, 'q', 'external', 'b');
+  await settle();
+  assert.equal(r.store.state.data.index.size, 21);
+  assert.equal(applied.length, 1, 'the second fetch inferred nothing');
+});
+
+test('logs from a fetch without a mapping show the message that names auto-mapping, not "not iterable"', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] });
+  r.callback = async () => logs;
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'error');
+  assert.match(r.store.state.data.error ?? '', /auto-mapping/);
+  assert.match(r.store.state.data.error ?? '', /trace-id-field="trace\.id"/);
 });
 
 test('dispose stops the bar', () => {

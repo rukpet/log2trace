@@ -1,0 +1,2 @@
+I think trace.id is the trace id and service.name is the service. The span name is probably
+operation, and the time is in ts. I could not decide on a status field.

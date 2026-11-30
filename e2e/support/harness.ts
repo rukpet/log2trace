@@ -108,12 +108,43 @@ async function ensureBundlesExist(): Promise<void> {
   }
 }
 
+/** Read a request body as text. */
+function readBody(req: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
 async function createHarnessServer(): Promise<{ url: string; close: () => Promise<void> }> {
   await ensureBundlesExist();
+  // the last body posted to the mapping advice route, for a test to look at
+  let lastAdviceRequest = '';
   const server = http.createServer((req, res) => {
     void (async () => {
       const requestUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
       const { pathname, searchParams } = requestUrl;
+
+      // `mapping-advisor` endpoints: a recorded model answer, one that fails, and what was last sent
+      if (pathname === '/fixtures/mapping-advice' && req.method === 'POST') {
+        lastAdviceRequest = await readBody(req);
+        res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
+        res.end(await fs.readFile(path.join(ROOT_DIR, 'test', 'fixtures', 'advice', 'fintech-confirm.json')));
+        return;
+      }
+      if (pathname === '/fixtures/mapping-advice-fail' && req.method === 'POST') {
+        await readBody(req);
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('claude exited with an error');
+        return;
+      }
+      if (pathname === '/fixtures/mapping-advice-last') {
+        res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
+        res.end(lastAdviceRequest === '' ? 'null' : lastAdviceRequest);
+        return;
+      }
 
       if (pathname === '/blank') {
         const bundle = searchParams.get('bundle') === 'min' ? 'min' : 'dev';
@@ -137,6 +168,17 @@ async function createHarnessServer(): Promise<{ url: string; close: () => Promis
 
       if (pathname === '/fixtures/logs.json') {
         sendJson(res, 200, SAMPLE_LOGS);
+        return;
+      }
+
+      // plain logs without a mapping: the fintech demo (21 spans) and the big one (94 spans)
+      const demoLogFiles: Readonly<Record<string, string>> = {
+        '/fixtures/fintech-logs.json': path.join('demo', 'data', 'fintech-logs.json'),
+        '/fixtures/demo-logs.json': path.join('demo', 'logs.json'),
+      };
+      if (pathname in demoLogFiles) {
+        res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
+        res.end(await fs.readFile(path.join(ROOT_DIR, demoLogFiles[pathname])));
         return;
       }
 

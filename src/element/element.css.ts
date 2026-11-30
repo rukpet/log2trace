@@ -60,10 +60,29 @@ export const message = style({
   textAlign: 'center',
   color: vars.color.textMuted,
   background: vars.color.background,
+  overflow: 'auto',
   selectors: { '&[hidden]': { display: 'none' } },
 });
 
+/** The text of the status message; the auto margins centre it, and still let a long message scroll from its top. */
+export const messageBody = style({ margin: 'auto', maxWidth: '100%' });
+
 export const messageError = style({ color: vars.color.error });
+
+/** What an error message lists (the attributes to set), as code that can be selected. */
+export const messageDetail = style({
+  margin: '10px 0 0',
+  padding: '8px 10px',
+  textAlign: 'left',
+  fontFamily: vars.font.mono,
+  fontSize: 12,
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+  color: vars.color.text,
+  background: vars.color.surface,
+  border: `1px solid ${vars.color.border}`,
+  borderRadius: 4,
+});
 
 /** Holds the active view's toolbar; the toolbar is built again when the view changes. */
 export const toolbarSlot = style({ flex: 'none' });

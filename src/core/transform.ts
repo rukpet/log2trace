@@ -33,14 +33,75 @@ import type { TransformConfig, SpanKindRule, LogEntry, FieldValue } from './conf
  * @returns The resolved value, or `undefined` if any segment is missing.
  */
 export function getField(obj: object, path: string): FieldValue {
+  const parts = path.split('.');
   let current: object | FieldValue = obj;
-  for (const key of path.split('.')) {
-    if (current == null || typeof current !== 'object') return undefined;
+  let missing = false;
+  for (const key of parts) {
+    if (current == null || typeof current !== 'object') { missing = true; break; }
     current = (current as Record<string, FieldValue | object>)[key];
   }
-  if (current == null) return undefined;
-  if (typeof current === 'object') return String(current);
-  return current as FieldValue;
+  if (!missing && current != null) {
+    if (typeof current === 'object') return String(current);
+    return current as FieldValue;
+  }
+  // Nested lookup found nothing: fall back to keys that literally contain dots
+  // (`{"service.name": x}`, common in OTel/ECS exports). A path without dots has
+  // nothing else to try.
+  if (parts.length < 2) return undefined;
+  const found = getDottedKey(obj, parts, 0);
+  if (found == null) return undefined;
+  if (typeof found === 'object') return String(found);
+  return found as FieldValue;
+}
+
+/**
+ * Resolve `parts[start..]` on `obj` where any run of consecutive segments may be
+ * a single key containing dots, at any level. Shorter keys are tried first, so
+ * `{"resource": {"service.name": x}}` and `{"resource.service.name": x}` both
+ * resolve `resource.service.name`.
+ */
+function getDottedKey(obj: object, parts: string[], start: number): FieldValue | object {
+  const record = obj as Record<string, FieldValue | object>;
+  // Most objects have no dotted keys at all: then only the plain segment can
+  // match, so skip building multi-segment candidates.
+  if (!hasDottedKey(obj)) {
+    const value = record[parts[start]];
+    if (start + 1 === parts.length) return value;
+    return value != null && typeof value === 'object' ? getDottedKey(value, parts, start + 1) : undefined;
+  }
+  // Grow the candidate key one segment at a time: this runs on every miss of a
+  // dotted path, so avoid per-candidate array and join allocations.
+  let key = parts[start];
+  for (let end = start + 1; end <= parts.length; end++) {
+    if (end > start + 1) key += '.' + parts[end - 1];
+    const value = record[key];
+    if (value == null) continue;
+    if (end === parts.length) return value;
+    if (typeof value === 'object') {
+      const nested = getDottedKey(value, parts, end);
+      if (nested != null) return nested;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether `obj` has an own or inherited enumerable key containing a dot.
+ * Cached per object, so repeated misses on the same record stay cheap. Log
+ * records are treated as immutable input; a key added after the first lookup
+ * is not seen by the dotted fallback.
+ */
+const dottedKeyCache = new WeakMap<object, boolean>();
+function hasDottedKey(obj: object): boolean {
+  let has = dottedKeyCache.get(obj);
+  if (has === undefined) {
+    has = false;
+    for (const key in obj) {
+      if (key.includes('.')) { has = true; break; }
+    }
+    dottedKeyCache.set(obj, has);
+  }
+  return has;
 }
 
 /** DJB2 hash → 32-bit unsigned integer. */
@@ -66,22 +127,34 @@ function makeSpanId(input: string): string {
     .join('');
 }
 
-/** Convert a timestamp value to nanoseconds (bigint). */
-function parseTimestampNano(value: FieldValue): bigint {
+const MICRO_BAND = 100_000_000_000_000n;       // 1e14: from here an epoch number is microseconds
+const NANO_BAND = 100_000_000_000_000_000n;    // 1e17: from here an epoch number is nanoseconds
+
+/**
+ * Convert a timestamp value to nanoseconds (bigint).
+ *
+ * @returns The parsed time, or `undefined` if the value is not a recognised
+ *          timestamp. Used to test whether a field holds timestamps at all.
+ */
+export function tryParseTimestampNano(value: FieldValue): bigint | undefined {
   if (typeof value === 'bigint') return value;
 
+  // Epoch numbers are told apart by magnitude: a current epoch is about 1.7e12 in
+  // milliseconds, 1.7e15 in microseconds and 1.7e18 in nanoseconds. Anything below
+  // 1e14 is milliseconds, which keeps small relative values working as they are.
   if (typeof value === 'number') {
-    if (value > 1e15) return BigInt(Math.trunc(value));          // already nanos
-    if (value > 1e12) return BigInt(Math.trunc(value)) * 1_000n; // micros
-    return BigInt(Math.trunc(value)) * 1_000_000n;                // millis
+    if (!Number.isFinite(value)) return undefined;
+    if (value >= 1e17) return BigInt(Math.trunc(value));          // nanos
+    if (value >= 1e14) return BigInt(Math.trunc(value)) * 1_000n; // micros
+    return BigInt(Math.trunc(value)) * 1_000_000n;                 // millis
   }
 
   if (typeof value === 'string') {
-    // Pure numeric string
+    // Pure numeric string (same bands as numbers)
     if (/^\d+$/.test(value)) {
       const n = BigInt(value);
-      if (n > 1_000_000_000_000_000n) return n;        // nanos
-      if (n > 1_000_000_000_000n) return n * 1_000n;   // micros
+      if (n >= NANO_BAND) return n;                    // nanos
+      if (n >= MICRO_BAND) return n * 1_000n;          // micros
       return n * 1_000_000n;                             // millis
     }
     // ISO 8601 — if no timezone suffix, treat as UTC to avoid local-time skew
@@ -107,7 +180,12 @@ function parseTimestampNano(value: FieldValue): bigint {
     }
   }
 
-  return 0n;
+  return undefined;
+}
+
+/** Convert a timestamp value to nanoseconds; unparsable values become `0n`. */
+function parseTimestampNano(value: FieldValue): bigint {
+  return tryParseTimestampNano(value) ?? 0n;
 }
 
 /** Convert a log object into an OTel Event. */

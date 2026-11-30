@@ -1,0 +1,229 @@
+/**
+ * The applied mapping: what `auto-mapping` inferred for the logs on screen, and when to infer again.
+ *
+ * Logs without a (complete) mapping are mapped once, on the first load, from the fields the page did
+ * set. Later loads through filters or `fetchCallback` reuse that mapping, so the diagram does not change
+ * under the reader, until the fields the page set change (a mapping attribute, the `config` property, a
+ * `<span-kind-rule>`) or `auto-mapping` changes. Loading other data (`data-url`, `loadTraceData`,
+ * `loadAndTransform`, `logData`) infers again, because a new dataset can have another shape. The
+ * mapping is dropped when the next load has a full mapping, is not logs, or fails.
+ *
+ * No DOM here, so the rules are tested in Node.
+ */
+
+import type { Advisor, MappingResult, TransformConfig } from '../core/index.ts';
+import { chromeAdvisor, inferTransformConfig, inferWithAdvisor, urlAdvisor } from '../core/index.ts';
+import type { LogEntry } from '../core/config.ts';
+import { attributeString, wasInferred } from '../shell/mapping-model.ts';
+import type { TraceVisualizerConfig } from './config.ts';
+
+/** The mapping could not be worked out or is missing; the message is for the status area. */
+export class MappingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MappingError';
+  }
+}
+
+/** The transform attribute of each required field, in the order a mapping is usually written. */
+const REQUIRED: ReadonlyArray<readonly [key: keyof TransformConfig, attribute: string]> = [
+  ['traceIdField', 'trace-id-field'],
+  ['serviceNameField', 'service-name-field'],
+  ['spanNameField', 'span-name-field'],
+  ['timestampField', 'timestamp-field'],
+];
+
+const TRANSFORM_KEYS: readonly (keyof TransformConfig)[] = [
+  'traceIdField', 'spanNameField', 'serviceNameField', 'timestampField', 'spanGroupFields', 'endTimeField',
+  'parentSpanIdField', 'parentSpanLookupFields', 'spanIdField', 'statusCodeField', 'spanKindRules', 'defaultSpanKind',
+];
+
+/** The fields of the transform that are set (an empty string or list is not set), as inference takes them. */
+export function setTransformFields(config: TraceVisualizerConfig): Partial<TransformConfig> {
+  const fields: Record<string, unknown> = {};
+  for (const key of TRANSFORM_KEYS) {
+    const value: unknown = config[key];
+    if (value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0)) continue;
+    fields[key] = value;
+  }
+  return fields as Partial<TransformConfig>;
+}
+
+/**
+ * Where the mapping came from: `model` when a language model's suggestion was accepted for any field or
+ * for span kinds, else `heuristic` when inference filled in any field, `fixed` when the page set them all.
+ */
+export function mappingSource(result: MappingResult): 'model' | 'heuristic' | 'fixed' {
+  if (result.spanKinds?.source === 'model' || Object.values(result.choices).some((choice) => choice.source === 'model')) return 'model';
+  return wasInferred(result) ? 'heuristic' : 'fixed';
+}
+
+/**
+ * The advisor the `mapping-advisor` attribute asks for, or `undefined` when there is none. It counts only
+ * together with `auto-mapping`. `chrome` is the model built into Chrome, any other value a URL.
+ */
+export function advisorFor(config: TraceVisualizerConfig): Advisor | undefined {
+  const value = config.mappingAdvisor?.trim();
+  if (config.autoMapping !== true || value === undefined || value === '') return undefined;
+  return value === 'chrome' ? chromeAdvisor() : urlAdvisor(value);
+}
+
+/** The attributes (required ones only) that are not set yet. */
+function missingAttributes(fixed: Partial<TransformConfig>): string[] {
+  return REQUIRED.filter(([key]) => fixed[key] === undefined).map(([, attribute]) => attribute);
+}
+
+/**
+ * The message for logs that arrived without a complete mapping and `auto-mapping` off: what is wrong,
+ * and the attributes that would fix it, one per line after the first line when they could be inferred.
+ */
+export function missingMappingMessage(logs: readonly LogEntry[], config: TraceVisualizerConfig): string {
+  const fixed = setTransformFields(config);
+  const result = inferTransformConfig(logs, { fixed });
+  if (result.config === null) {
+    return `These look like plain logs without a complete mapping, and none could be inferred. Set ${missingAttributes(fixed).join(', ')}.`;
+  }
+  return `These look like plain logs without a complete mapping. Add the auto-mapping attribute, or set these attributes:\n${attributeString(result.config, '\n')}`;
+}
+
+/** The message for `auto-mapping` that found no mapping. */
+function inferenceFailedMessage(result: MappingResult, fixed: Partial<TransformConfig>): string {
+  const missing = missingAttributes(fixed);
+  return `${result.warnings.join(' ')}${missing.length > 0 ? ` Set ${missing.join(', ')} to map the logs yourself.` : ''}`;
+}
+
+/** How the state asks a language model to refine a mapping, and what to do with the answer. */
+export interface MappingRefinement {
+  /** The current configuration of the element: the fields the page set and `mapping-advisor`. */
+  config(): TraceVisualizerConfig;
+  /** Show these logs again with a refined mapping: the model's answer changed the config. */
+  refined(logs: LogEntry[], config: TransformConfig): void;
+  /**
+   * The model's answer was handled: `result` is the mapping in use now, `changed` whether its config
+   * changed, `error` why the answer could not be used at all (failed, unusable, or not asked).
+   */
+  advised?(result: MappingResult, outcome: { changed: boolean; error?: string }): void;
+  /** Replaces {@link advisorFor}; for tests. */
+  advisor?(config: TraceVisualizerConfig): Advisor | undefined;
+}
+
+/**
+ * What changed in the applied mapping: `applied` is a new mapping (or a refined config) the page is told
+ * about with `mapping-applied`; `updated` is the same config with different reasons or warnings.
+ */
+export type MappingChange = 'applied' | 'updated';
+
+/** The mapping in use for the logs on screen, and the rule for when to work it out again. */
+export class MappingState {
+  private applied: MappingResult | null = null;
+  private key = '';
+  private stale = false;
+  /** Bumped by everything that makes a pending advisor answer out of date. */
+  private generation = 0;
+  /** The logs of the latest load that used the mapping, which a refined mapping is applied to. */
+  private latest: LogEntry[] = [];
+  private readonly onChange: ((result: MappingResult | null, change: MappingChange) => void) | undefined;
+  private readonly refinement: MappingRefinement | undefined;
+
+  /**
+   * @param onChange - Called with the new mapping when one is applied or refined, and with `null` when there is none any more.
+   * @param refinement - With it, a new inference is followed by a question to the language model of `mapping-advisor`, if any.
+   */
+  constructor(onChange?: (result: MappingResult | null, change: MappingChange) => void, refinement?: MappingRefinement) {
+    this.onChange = onChange;
+    this.refinement = refinement;
+  }
+
+  /** The mapping that produced the logs on screen; `null` when it was all set by the page. */
+  get result(): MappingResult | null {
+    return this.applied;
+  }
+
+  /** The next load works the mapping out again (`auto-mapping` or `data-url` changed). The current one stays until then. */
+  invalidate(): void {
+    this.stale = true;
+    this.generation++; // an answer still on its way is for the old data
+  }
+
+  /** The logs on screen no longer come from an inferred mapping. */
+  clear(): void {
+    this.stale = false;
+    this.generation++;
+    if (this.applied === null) return;
+    this.applied = null;
+    this.key = '';
+    this.onChange?.(null, 'applied');
+  }
+
+  /**
+   * The mapping to transform `logs` with: the one applied already when the fields the page set are the
+   * same, else a new inference around those fields.
+   *
+   * @throws {MappingError} When no mapping can be inferred.
+   */
+  resolve(logs: readonly LogEntry[], config: TraceVisualizerConfig): TransformConfig {
+    const fixed = setTransformFields(config);
+    const key = JSON.stringify(fixed);
+    if (this.applied !== null && this.applied.config !== null && !this.stale && key === this.key) {
+      this.latest = logs as LogEntry[]; // a model's answer still on its way is applied to the newest logs
+      return this.applied.config;
+    }
+
+    const result = inferTransformConfig(logs, { fixed });
+    if (result.config === null) {
+      this.clear(); // the old mapping is not what is on screen any more
+      throw new MappingError(inferenceFailedMessage(result, fixed));
+    }
+    this.applied = result;
+    this.key = key;
+    this.stale = false;
+    this.latest = logs as LogEntry[];
+    this.generation++;
+    this.onChange?.(result, 'applied');
+    this.consult(result, fixed);
+    return result.config;
+  }
+
+  /**
+   * Ask the language model to refine a mapping that was just inferred, once. The heuristic mapping is on
+   * screen meanwhile. The answer is dropped if anything made it stale (another load, the fields the page
+   * set or `mapping-advisor` changed, `auto-mapping` turned off); otherwise a failure adds a warning and
+   * an accepted suggestion replaces the mapping (and rebuilds the trace when the config changed).
+   */
+  private consult(heuristic: MappingResult, fixed: Partial<TransformConfig>): void {
+    const refinement = this.refinement;
+    if (refinement === undefined) return;
+    const config = refinement.config();
+    let advisor: Advisor | undefined;
+    try {
+      advisor = (refinement.advisor ?? advisorFor)(config);
+    } catch {
+      return;
+    }
+    if (advisor === undefined) return;
+    const generation = this.generation;
+    const logs = this.latest;
+    const spec = config.mappingAdvisor;
+    const asked = JSON.stringify(setTransformFields(config));
+    void inferWithAdvisor(logs, advisor, { fixed, heuristic }).then((merged) => {
+      const now = refinement.config();
+      const wanted = generation === this.generation && this.applied === heuristic
+        && now.autoMapping === true && now.mappingAdvisor === spec && JSON.stringify(setTransformFields(now)) === asked;
+      if (!wanted) return;
+      const changed = this.settle({ config: merged.config, choices: merged.choices, quality: merged.quality, warnings: merged.warnings, ...(merged.spanKinds ? { spanKinds: merged.spanKinds } : {}) });
+      if (this.applied !== null) refinement.advised?.(this.applied, { changed, ...(merged.advisorError !== undefined ? { error: merged.advisorError } : {}) });
+    });
+  }
+
+  /** Take the advisor's merged mapping as the applied one; whether the config changed. */
+  private settle(result: MappingResult): boolean {
+    const before = this.applied;
+    if (before === null || result.config === null) return false;
+    const configChanged = JSON.stringify(result.config) !== JSON.stringify(before.config);
+    if (!configChanged && JSON.stringify([result.choices, result.warnings, result.spanKinds]) === JSON.stringify([before.choices, before.warnings, before.spanKinds])) return false;
+    this.applied = result;
+    this.onChange?.(result, configChanged ? 'applied' : 'updated');
+    if (configChanged) this.refinement?.refined(this.latest, result.config);
+    return configChanged;
+  }
+}

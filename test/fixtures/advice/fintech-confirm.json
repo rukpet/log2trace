@@ -1,0 +1,29 @@
+{
+  "traceIdField": "trace.id",
+  "serviceNameField": "service.name",
+  "spanNameField": "operation",
+  "timestampField": "ts",
+  "spanGroupFields": ["service.name", "operation"],
+  "parentSpanLookupFields": ["caller"],
+  "statusCodeField": "code",
+  "spanKindRules": [
+    { "field": "component", "value": "http-server", "kind": "Server" },
+    { "field": "component", "value": "grpc-server", "kind": "Server" },
+    { "field": "component", "value": "http-client", "kind": "Client" },
+    { "field": "component", "value": "redis-client", "kind": "Client" },
+    { "field": "component", "value": "db-client", "kind": "Client" },
+    { "field": "component", "value": "kafka-producer", "kind": "Producer" },
+    { "field": "component", "value": "kafka-consumer", "kind": "Consumer" },
+    { "field": "component", "value": "quic-gateway", "kind": "Server" }
+  ],
+  "reasons": {
+    "traceIdField": "trace.id holds one id per payment flow (pay-trc-NNN) and is present on every record.",
+    "serviceNameField": "service.name lists the microservices; every value of caller is also a service name.",
+    "spanNameField": "operation is the endpoint or job a service ran.",
+    "timestampField": "ts is an ISO 8601 time with millisecond resolution.",
+    "spanGroupFields": "One span per service and operation inside a payment flow.",
+    "parentSpanLookupFields": "caller names the service that called this one and is empty on the entry point.",
+    "statusCodeField": "code is 0 on success and a gateway error code on failure; http.status is filled on every record.",
+    "spanKindRules": "component names the protocol role of the span (server, client, producer, consumer)."
+  }
+}
