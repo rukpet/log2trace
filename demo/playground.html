@@ -152,7 +152,7 @@
             <div id="pg-custom-panel" class="pg-subpanel" hidden>
               <label class="dropzone" id="pg-dropzone" for="pg-file-input">
                 Drop a <code>.json</code> file here or <strong>click to browse</strong><br>
-                <span style="font-size:0.72rem;color:var(--g-text-muted)">Accepts OTLP <code>{ resourceSpans }</code> or raw <code>[...]</code> log arrays</span>
+                <span style="font-size:0.72rem;color:var(--g-text-muted)">Accepts OTLP <code>{ resourceSpans }</code> or raw <code>[...]</code> log arrays (for logs the field mapping is inferred for you)</span>
               </label>
               <input type="file" id="pg-file-input" accept=".json,application/json" hidden>
               <textarea class="ctrl-textarea" id="pg-custom-json" aria-label="Paste custom OTLP or log JSON" rows="5" placeholder='Paste OTLP JSON {"resourceSpans":[...]} or raw log array [{"traceId":"...","service":"..."}]'></textarea>
@@ -160,48 +160,75 @@
               <div id="pg-custom-msg" style="font-size:0.75rem;color:var(--g-text-muted)"></div>
             </div>
 
-            <!-- Log transform field mapping editor (shown for fintech-logs.json & custom log arrays) -->
+            <!-- Log field mapping: inferred from the log values by inferTransformConfig(), editable, with the reasons -->
             <div id="pg-transform-panel" class="pg-subpanel" hidden style="padding-top:0.4rem;border-top:1px solid var(--g-border-subtle)">
               <div style="font-size:0.74rem;font-weight:700;color:var(--g-text-muted);text-transform:uppercase;letter-spacing:0.05em">Log Field Mapping</div>
+              <p class="map-help" id="pg-map-help">
+                Filled in from the values in your logs. Edit a field and click <strong>Re-run</strong>: the fields you edited stay as they are and the rest is inferred around them.
+              </p>
               <datalist id="pg-log-fields-list"></datalist>
-              <div class="pg-grid-2">
-                <div class="pg-field">
+
+              <div class="pg-field" data-map-role="traceIdField">
+                <div class="pg-field-row">
                   <label for="pg-tf-trace">trace-id-field</label>
-                  <input type="text" class="ctrl-input" id="pg-tf-trace" list="pg-log-fields-list" value="trace.id">
+                  <span class="map-badges" data-map-badges="traceIdField"></span>
                 </div>
-                <div class="pg-field">
-                  <label for="pg-tf-name">span-name-field</label>
-                  <input type="text" class="ctrl-input" id="pg-tf-name" list="pg-log-fields-list" value="operation">
-                </div>
+                <input type="text" class="ctrl-input" id="pg-tf-trace" list="pg-log-fields-list" placeholder="(not inferred)" spellcheck="false" autocomplete="off">
+                <div class="map-meta" data-map-meta="traceIdField"></div>
               </div>
-              <div class="pg-grid-2">
-                <div class="pg-field">
+              <div class="pg-field" data-map-role="serviceNameField">
+                <div class="pg-field-row">
                   <label for="pg-tf-svc">service-name-field</label>
-                  <input type="text" class="ctrl-input" id="pg-tf-svc" list="pg-log-fields-list" value="service.name">
+                  <span class="map-badges" data-map-badges="serviceNameField"></span>
                 </div>
-                <div class="pg-field">
+                <input type="text" class="ctrl-input" id="pg-tf-svc" list="pg-log-fields-list" placeholder="(not inferred)" spellcheck="false" autocomplete="off">
+                <div class="map-meta" data-map-meta="serviceNameField"></div>
+              </div>
+              <div class="pg-field" data-map-role="spanNameField">
+                <div class="pg-field-row">
+                  <label for="pg-tf-name">span-name-field</label>
+                  <span class="map-badges" data-map-badges="spanNameField"></span>
+                </div>
+                <input type="text" class="ctrl-input" id="pg-tf-name" list="pg-log-fields-list" placeholder="(not inferred)" spellcheck="false" autocomplete="off">
+                <div class="map-meta" data-map-meta="spanNameField"></div>
+              </div>
+              <div class="pg-field" data-map-role="timestampField">
+                <div class="pg-field-row">
                   <label for="pg-tf-ts">timestamp-field</label>
-                  <input type="text" class="ctrl-input" id="pg-tf-ts" list="pg-log-fields-list" value="ts">
+                  <span class="map-badges" data-map-badges="timestampField"></span>
                 </div>
+                <input type="text" class="ctrl-input" id="pg-tf-ts" list="pg-log-fields-list" placeholder="(not inferred)" spellcheck="false" autocomplete="off">
+                <div class="map-meta" data-map-meta="timestampField"></div>
               </div>
-              <div class="pg-field">
-                <label for="pg-tf-group">span-group-fields (CSV)</label>
-                <input type="text" class="ctrl-input" id="pg-tf-group" value="service.name,operation">
-              </div>
-              <div class="pg-grid-2">
-                <div class="pg-field">
-                  <label for="pg-tf-parent">parent-span-lookup</label>
-                  <input type="text" class="ctrl-input" id="pg-tf-parent" list="pg-log-fields-list" value="caller">
+              <div class="pg-field" data-map-role="spanGroupFields">
+                <div class="pg-field-row">
+                  <label for="pg-tf-group">span-group-fields (CSV)</label>
+                  <span class="map-badges" data-map-badges="spanGroupFields"></span>
                 </div>
-                <div class="pg-field">
+                <input type="text" class="ctrl-input" id="pg-tf-group" placeholder="(not inferred)" spellcheck="false" autocomplete="off">
+                <div class="map-meta" data-map-meta="spanGroupFields"></div>
+              </div>
+              <div class="pg-field" data-map-role="parentSpanLookupFields">
+                <div class="pg-field-row">
+                  <label for="pg-tf-parent">parent-span-lookup-fields (CSV)</label>
+                  <span class="map-badges" data-map-badges="parentSpanLookupFields"></span>
+                </div>
+                <input type="text" class="ctrl-input" id="pg-tf-parent" placeholder="(none found)" spellcheck="false" autocomplete="off">
+                <div class="map-meta" data-map-meta="parentSpanLookupFields"></div>
+              </div>
+              <div class="pg-field" data-map-role="statusCodeField">
+                <div class="pg-field-row">
                   <label for="pg-tf-status">status-code-field</label>
-                  <input type="text" class="ctrl-input" id="pg-tf-status" list="pg-log-fields-list" value="code">
+                  <span class="map-badges" data-map-badges="statusCodeField"></span>
                 </div>
+                <input type="text" class="ctrl-input" id="pg-tf-status" list="pg-log-fields-list" placeholder="(none found)" spellcheck="false" autocomplete="off">
+                <div class="map-meta" data-map-meta="statusCodeField"></div>
               </div>
+
               <div class="pg-grid-2">
                 <div class="pg-field">
                   <label for="pg-tf-end">end-time-field</label>
-                  <input type="text" class="ctrl-input" id="pg-tf-end" list="pg-log-fields-list" placeholder="(optional)">
+                  <input type="text" class="ctrl-input" id="pg-tf-end" list="pg-log-fields-list" placeholder="(optional)" spellcheck="false" autocomplete="off">
                 </div>
                 <div class="pg-field">
                   <label for="pg-tf-defkind">default-span-kind</label>
@@ -217,7 +244,11 @@
                 <input type="checkbox" id="pg-tf-rules" checked>
                 <span>Apply 8 preset <code>&lt;span-kind-rule&gt;</code>s</span>
               </label>
-              <button type="button" class="btn btn--sm" id="pg-tf-apply" title="Re-run transformLogs() using the updated field mappings above">Re-run Transform</button>
+              <div class="map-actions">
+                <button type="button" class="btn btn--sm" id="pg-tf-apply" title="Infer the mapping again: fields you edited are kept, the others are re-inferred around them">Re-run</button>
+                <button type="button" class="btn btn--sm" id="pg-tf-reset" title="Forget every edit and infer the whole mapping from the logs again">Reset to inferred</button>
+                <!-- Stage 4: the "Ask AI" button goes here, next to Re-run. -->
+              </div>
             </div>
           </div>
         </details>
@@ -441,6 +472,12 @@
             <span>Duration: <strong id="pgm-dur">—</strong></span>
             <span>Load + Index: <strong id="pgm-load">—</strong></span>
           </div>
+          <!-- What the mapping produced (log sources only): the trial-run numbers from assessMapping() and any warnings -->
+          <div class="metrics-strip quality-strip" id="pg-quality-strip" role="group" aria-label="Mapping quality" hidden>
+            <span class="quality-label">Mapping:</span>
+            <span id="pg-quality-text" role="status"></span>
+            <ul class="quality-warnings" id="pg-quality-warnings" aria-label="Mapping warnings" aria-live="polite" hidden></ul>
+          </div>
         </div>
 
         <!-- Bottom Tabbed Inspector: Generated Code vs Live Event Console -->
@@ -482,7 +519,7 @@
 </div>
 
 <script type="module">
-  import { formatDuration } from './dist/log2trace.min.js';
+  import { formatDuration, inferTransformConfig, assessMapping, profileLogs, mappingToAttributes, MAPPING_ROLES } from './dist/log2trace.min.js';
   import { generateTrace, generateFlatLogs, FLAT_TRANSFORM_CONFIG } from './perf-gen.js';
   import {
     initGuideShell,
@@ -493,7 +530,6 @@
     loadIncidentCascade,
     loadWorkerPoolTrace,
     loadFintechLogs,
-    FINTECH_LOG_CONFIG,
     FINTECH_LOG_RULES,
     syncVisualizerThemes,
   } from './guide.js';
@@ -527,63 +563,290 @@
     }
   }
 
-  function collectDotPaths(records, maxDepth = 3) {
-    const paths = new Set();
-    const walk = (obj, prefix, depth) => {
-      if (!obj || typeof obj !== 'object' || Array.isArray(obj) || depth > maxDepth) return;
-      for (const [k, v] of Object.entries(obj)) {
-        const next = prefix ? `${prefix}.${k}` : k;
-        if (v !== null && typeof v === 'object' && !Array.isArray(v)) walk(v, next, depth + 1);
-        else paths.add(next);
-      }
-    };
-    for (const rec of records.slice(0, 20)) walk(rec, '', 1);
-    return [...paths];
+  // ---------------------------------------------------------------------------
+  // Log field mapping: inferred from the log values (core inferTransformConfig),
+  // editable, with a confidence badge, the reason and the runners-up per field.
+  // ---------------------------------------------------------------------------
+  const ROLE_INPUT = {
+    traceIdField: 'pg-tf-trace',
+    serviceNameField: 'pg-tf-svc',
+    spanNameField: 'pg-tf-name',
+    timestampField: 'pg-tf-ts',
+    spanGroupFields: 'pg-tf-group',
+    parentSpanLookupFields: 'pg-tf-parent',
+    statusCodeField: 'pg-tf-status',
+  };
+  const REQUIRED_ROLES = ['traceIdField', 'serviceNameField', 'spanNameField', 'timestampField'];
+  const ROLE_ATTR = {
+    traceIdField: 'trace-id-field',
+    serviceNameField: 'service-name-field',
+    spanNameField: 'span-name-field',
+    timestampField: 'timestamp-field',
+  };
+  const LIST_ROLES = new Set(['spanGroupFields', 'parentSpanLookupFields']);
+
+  const csv = (v) => v.split(',').map((s) => s.trim()).filter(Boolean);
+  const pathText = (path) => (Array.isArray(path) ? path.join(', ') : (path ?? ''));
+  const pct = (share) => `${Math.round(share * 100)}%`;
+  const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  const levelOf = (confidence) => (confidence >= 0.8 ? 'high' : confidence >= 0.55 ? 'medium' : 'low');
+
+  function h(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
   }
 
-  function populateFieldSuggestions(records) {
+  const mapState = {
+    /** The array the mapping was last inferred for. */
+    logs: null,
+    /** The last inferTransformConfig() result. */
+    result: null,
+    /** Roles the user edited since the last full inference; they are passed as `fixed` to the next one. */
+    userSet: new Set(),
+    /** Optional roles the user emptied: Re-run keeps them empty instead of filling them in again. */
+    userCleared: new Set(),
+    /** Per role, what inference offered ({ path, confidence, reason }), to pick from. */
+    suggestions: {},
+  };
+  /** Arguments of the last renderGeneratedCode() call, so the code follows field edits without rebuilding the views. */
+  let lastCodeArgs = null;
+
+  function populateFieldSuggestions(logs) {
     const list = $('pg-log-fields-list');
     list.replaceChildren();
-    for (const p of collectDotPaths(records)) {
+    for (const field of profileLogs(logs).fields) {
       const opt = document.createElement('option');
-      opt.value = p;
+      opt.value = field.path;
       list.appendChild(opt);
     }
   }
 
-  function guessLogMapping(records) {
-    const paths = collectDotPaths(records);
-    const find = (re) => paths.find((p) => re.test(p.split('.').pop())) || '';
-    const traceId = find(/^(trace_?id|request_?id|correlation_?id|id)$/i) || paths[0] || 'traceId';
-    const spanName = find(/^(operation|action|span_?name|name|method|route)$/i) || paths[1] || 'operation';
-    const svc = find(/^(service|service_?name|application|app|component)$/i) || paths[0] || 'service';
-    const ts = find(/^(@?timestamp|ts|time|created?_?at|date)$/i) || 'ts';
-    const end = find(/^(end_?time|end_?timestamp|finished_?at)$/i);
-    const status = find(/^(code|status_?code|error_?code|status)$/i);
-    const parent = find(/^(caller|parent_?service|initiating_?application)$/i);
-
-    $('pg-tf-trace').value = traceId;
-    $('pg-tf-name').value = spanName;
-    $('pg-tf-svc').value = svc;
-    $('pg-tf-ts').value = ts;
-    $('pg-tf-group').value = svc && spanName ? `${svc},${spanName}` : '';
-    $('pg-tf-parent').value = parent;
-    $('pg-tf-status').value = status;
-    $('pg-tf-end').value = end;
-    $('pg-tf-rules').checked = false;
+  /** What is in the field right now, as the same shape a choice has (a list for the CSV roles). */
+  function inputValue(role) {
+    const raw = $(ROLE_INPUT[role]).value;
+    return LIST_ROLES.has(role) ? csv(raw) : raw.trim();
   }
+
+  function sameValue(role, path) {
+    if (path === null) return inputValue(role).length === 0;
+    return JSON.stringify(inputValue(role)) === JSON.stringify(LIST_ROLES.has(role) ? [path].flat() : path);
+  }
+
+  function renderRole(role) {
+    const input = $(ROLE_INPUT[role]);
+    const badges = document.querySelector(`[data-map-badges="${role}"]`);
+    const meta = document.querySelector(`[data-map-meta="${role}"]`);
+    badges.replaceChildren();
+    meta.replaceChildren();
+    input.removeAttribute('aria-describedby');
+    const choice = mapState.result?.choices[role];
+    if (!choice) return;
+
+    const userSet = mapState.userSet.has(role);
+    let why;
+    if (mapState.userCleared.has(role)) {
+      const badge = h('span', 'map-badge map-badge--user', 'removed by you');
+      badge.title = 'You emptied this optional field; Re-run keeps it empty';
+      badges.append(badge);
+      why = 'Removed by you: the trace is built without it. Type a field or click Reset to inferred to bring it back.';
+    } else if (userSet || choice.source === 'fixed') {
+      const badge = h('span', 'map-badge map-badge--user', 'set by you');
+      badge.title = 'You set this field; Re-run keeps it and infers the others around it';
+      badges.append(badge);
+      why = sameValue(role, choice.path) && choice.source === 'fixed'
+        ? 'You set this field. The others were inferred around it.'
+        : 'Edited. Click Re-run to infer the other fields around it.';
+    } else if (choice.path === null) {
+      badges.append(h('span', 'map-badge map-badge--none', 'none found'));
+      why = choice.reason;
+    } else {
+      const level = levelOf(choice.confidence);
+      const badge = h('span', `map-badge map-badge--${level}`, `${level} ${pct(choice.confidence)}`);
+      badge.title = `${pct(choice.confidence)} sure`;
+      badges.append(badge, h('span', 'map-badge map-badge--source', choice.source === 'model' ? 'model' : 'inferred'));
+      why = choice.reason;
+    }
+    const whyEl = h('p', 'map-why', why);
+    whyEl.id = `pg-why-${role}`;
+    meta.append(whyEl);
+    // Screen readers hear the badges (confidence, source) as well as the reason.
+    badges.id = `pg-badges-${role}`;
+    input.setAttribute('aria-describedby', `${badges.id} ${whyEl.id}`);
+
+    const alternatives = (mapState.suggestions[role] ?? []).filter((s) => !sameValue(role, s.path));
+    if (alternatives.length > 0) {
+      const row = h('div', 'map-alts');
+      row.append(h('span', 'map-alts-label', 'Alternatives:'));
+      for (const alt of alternatives) {
+        const text = pathText(alt.path);
+        const chip = h('button', 'map-chip', text);
+        chip.type = 'button';
+        chip.title = `${pct(alt.confidence)} sure: ${alt.reason}`;
+        chip.setAttribute('aria-label', `Use ${text} as ${ROLE_ATTR[role] ?? role} (${pct(alt.confidence)} sure)`);
+        chip.addEventListener('click', () => {
+          input.value = Array.isArray(alt.path) ? alt.path.join(', ') : alt.path;
+          onFieldEdited(role);
+          input.focus();
+        });
+        row.append(chip);
+      }
+      meta.append(row);
+    }
+  }
+
+  function renderAllRoles() {
+    for (const role of MAPPING_ROLES) renderRole(role);
+  }
+
+  function setMappingDirty(dirty) {
+    $('pg-tf-apply').classList.toggle('btn--primary', dirty);
+  }
+
+  function refreshGeneratedCode() {
+    if (lastCodeArgs) renderGeneratedCode(...lastCodeArgs);
+  }
+
+  function onFieldEdited(role) {
+    if (inputValue(role).length > 0) {
+      mapState.userSet.add(role);
+      mapState.userCleared.delete(role);
+    } else {
+      mapState.userSet.delete(role);
+      // An emptied optional field means "without it"; an emptied required one is inferred again.
+      if (!REQUIRED_ROLES.includes(role)) mapState.userCleared.add(role);
+    }
+    renderRole(role);
+    setMappingDirty(true);
+    refreshGeneratedCode();
+  }
+
+  /**
+   * Infer the mapping and fill the fields. With `keepEdits` the fields the user edited are passed as
+   * `fixed` and the rest is re-inferred around them; without it nothing is fixed.
+   */
+  function inferMapping(logs, { keepEdits }) {
+    const fixed = {};
+    if (keepEdits) {
+      for (const role of [...mapState.userSet]) {
+        const value = inputValue(role);
+        if (value.length === 0) mapState.userSet.delete(role);
+        else fixed[role] = value;
+      }
+      const end = $('pg-tf-end').value.trim();
+      if (end) fixed.endTimeField = end;
+      const defKind = $('pg-tf-defkind').value;
+      if (defKind) fixed.defaultSpanKind = defKind;
+    } else {
+      mapState.userSet.clear();
+      mapState.userCleared.clear();
+      $('pg-tf-end').value = '';
+      $('pg-tf-defkind').value = '';
+    }
+
+    const result = inferTransformConfig(logs, { fixed });
+    mapState.logs = logs;
+    mapState.result = result;
+    for (const role of MAPPING_ROLES) {
+      const choice = result.choices[role];
+      if (choice.source === 'fixed') continue;
+      if (!mapState.userCleared.has(role)) $(ROLE_INPUT[role]).value = pathText(choice.path);
+      mapState.suggestions[role] = [
+        ...(choice.path === null ? [] : [{ path: choice.path, confidence: choice.confidence, reason: choice.reason }]),
+        ...choice.alternatives,
+      ];
+    }
+    renderAllRoles();
+    return result;
+  }
+
+  /** The quality strip under the stage: what the mapping produced, and the warnings. */
+  function showQuality(quality, warnings) {
+    const strip = $('pg-quality-strip');
+    const text = $('pg-quality-text');
+    const list = $('pg-quality-warnings');
+    strip.hidden = false;
+    if (quality) {
+      const roots = Math.round(quality.rootsPerTrace * quality.traces);
+      const parts = [
+        plural(quality.spans, 'span', 'spans'),
+        plural(quality.traces, 'trace', 'traces'),
+        plural(roots, 'root', 'roots'),
+        `${quality.unparsedTimestamps.toLocaleString()} unparsed times`,
+        `${pct(quality.errorRatio)} errors`,
+      ];
+      text.textContent = parts.join(' · ') + (quality.sampled ? ` (sample of ${quality.records.toLocaleString()} records)` : '');
+    } else {
+      text.textContent = 'no trace built';
+    }
+    list.replaceChildren(...warnings.map((w) => h('li', undefined, w)));
+    list.hidden = warnings.length === 0;
+  }
+
+  /** Build the trace from what is in the fields now, and show how the mapping performed. */
+  function buildLogTrace(logs) {
+    const missing = REQUIRED_ROLES.filter((role) => inputValue(role).length === 0);
+    if (missing.length > 0) {
+      const { result } = mapState;
+      const warnings = result && !result.config ? [...result.warnings] : [];
+      warnings.push(`Fill in ${missing.map((role) => ROLE_ATTR[role]).join(', ')}, or click Reset to inferred.`);
+      showQuality(null, warnings);
+      // Do not leave the previous dataset's trace on screen as if it belonged to these logs.
+      viz.traceData = { resourceSpans: [] };
+      updateMetricsStrip(0);
+      return false;
+    }
+    const config = readTransformConfigFromInputs();
+    const t0 = performance.now();
+    viz.logData = { logs, config };
+    updateMetricsStrip(performance.now() - t0);
+
+    const assessed = assessMapping(logs, config);
+    const attrs = (cfg) => JSON.stringify(mappingToAttributes(cfg));
+    const { result } = mapState;
+    // Warnings of the inference apply while the fields still hold what it inferred.
+    const inferred = result?.config && attrs(result.config) === attrs(config) ? result.warnings : [];
+    showQuality(assessed.quality, [...new Set([...inferred, ...assessed.warnings])]);
+    setMappingDirty(false);
+    return true;
+  }
+
+  /** Show logs in the playground: infer the mapping first when these are new logs (or `fresh`), then build the trace. */
+  function loadLogs(logs, fresh) {
+    if (fresh || mapState.logs !== logs) {
+      populateFieldSuggestions(logs);
+      inferMapping(logs, { keepEdits: false });
+    }
+    buildLogTrace(logs);
+  }
+
+  function rerunMapping({ reset }) {
+    const logs = mapState.logs;
+    if (!logs) return;
+    inferMapping(logs, { keepEdits: !reset });
+    buildLogTrace(logs);
+    syncShellAndCarriers();
+  }
+
+  for (const role of MAPPING_ROLES) {
+    $(ROLE_INPUT[role]).addEventListener('input', () => onFieldEdited(role));
+  }
+  $('pg-tf-end').addEventListener('input', () => {
+    setMappingDirty(true);
+    refreshGeneratedCode();
+  });
 
   let customParsedPayload = null;
   let customPayloadKind = null; // 'otel' | 'logs'
   let customCssVars = null; // optional { bg, surface, accent } from visual preset
 
   function readTransformConfigFromInputs() {
-    const csv = (v) => v.split(',').map((s) => s.trim()).filter(Boolean);
     const cfg = {
-      traceIdField: $('pg-tf-trace').value.trim() || 'trace.id',
-      spanNameField: $('pg-tf-name').value.trim() || 'operation',
-      serviceNameField: $('pg-tf-svc').value.trim() || 'service.name',
-      timestampField: $('pg-tf-ts').value.trim() || 'ts',
+      traceIdField: $('pg-tf-trace').value.trim(),
+      spanNameField: $('pg-tf-name').value.trim(),
+      serviceNameField: $('pg-tf-svc').value.trim(),
+      timestampField: $('pg-tf-ts').value.trim(),
     };
     const group = csv($('pg-tf-group').value);
     if (group.length) cfg.spanGroupFields = group;
@@ -727,6 +990,7 @@
   }
 
   function renderGeneratedCode(enabledViews, activeFilters) {
+    lastCodeArgs = [enabledViews, activeFilters];
     const source = $('pg-source').value;
     const isLogTransform = source === 'fintech' || (source === 'custom' && customPayloadKind === 'logs');
     const cfg = isLogTransform ? readTransformConfigFromInputs() : null;
@@ -744,15 +1008,10 @@
     else hostAttrs.push(`  id="trace-viz"`);
 
     if (cfg) {
-      hostAttrs.push(`  trace-id-field="${cfg.traceIdField}"`);
-      if (cfg.spanGroupFields) hostAttrs.push(`  span-group-fields="${cfg.spanGroupFields.join(',')}"`);
-      hostAttrs.push(`  span-name-field="${cfg.spanNameField}"`);
-      hostAttrs.push(`  service-name-field="${cfg.serviceNameField}"`);
-      hostAttrs.push(`  timestamp-field="${cfg.timestampField}"`);
-      if (cfg.endTimeField) hostAttrs.push(`  end-time-field="${cfg.endTimeField}"`);
-      if (cfg.statusCodeField) hostAttrs.push(`  status-code-field="${cfg.statusCodeField}"`);
-      if (cfg.parentSpanLookupFields) hostAttrs.push(`  parent-span-lookup-fields="${cfg.parentSpanLookupFields.join(',')}"`);
-      if (cfg.defaultSpanKind) hostAttrs.push(`  default-span-kind="${cfg.defaultSpanKind}"`);
+      // Field names come from the user's log file: escape them, or a key like `a"><img onerror=…>` would
+      // inject markup into the copied snippet.
+      const escapeAttr = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      for (const [attr, value] of Object.entries(mappingToAttributes(cfg))) hostAttrs.push(`  ${attr}="${escapeAttr(value)}"`);
     }
 
     if ($('pg-theme').value) hostAttrs.push(`  theme="${$('pg-theme').value}"`);
@@ -828,28 +1087,12 @@
 
     const showTransform = source === 'fintech' || (source === 'custom' && customPayloadKind === 'logs');
     $('pg-transform-panel').hidden = !showTransform;
-
-    if (source === 'fintech' && switchedSource) {
-      $('pg-tf-trace').value = FINTECH_LOG_CONFIG.traceIdField;
-      $('pg-tf-name').value = FINTECH_LOG_CONFIG.spanNameField;
-      $('pg-tf-svc').value = FINTECH_LOG_CONFIG.serviceNameField;
-      $('pg-tf-ts').value = FINTECH_LOG_CONFIG.timestampField;
-      $('pg-tf-group').value = FINTECH_LOG_CONFIG.spanGroupFields.join(',');
-      $('pg-tf-parent').value = FINTECH_LOG_CONFIG.parentSpanLookupFields.join(',');
-      $('pg-tf-status').value = FINTECH_LOG_CONFIG.statusCodeField;
-      $('pg-tf-end').value = '';
-      $('pg-tf-defkind').value = '';
-      $('pg-tf-rules').checked = true;
-    }
-
+    if (!showTransform) $('pg-quality-strip').hidden = true;
+    if (source === 'fintech' && switchedSource) $('pg-tf-rules').checked = true; // the fintech preset comes with its rules
     syncShellAndCarriers();
 
     if (source === 'fintech') {
-      const logs = await loadFintechLogs();
-      populateFieldSuggestions(logs);
-      const t0 = performance.now();
-      viz.logData = { logs, config: readTransformConfigFromInputs() };
-      updateMetricsStrip(performance.now() - t0);
+      loadLogs(await loadFintechLogs(), switchedSource);
       syncShellAndCarriers();
     } else if (source === 'edge') {
       const data = await loadEdgeAuthTrace();
@@ -895,10 +1138,13 @@
         updateMetricsStrip(performance.now() - g1, g1 - g0);
       }
     } else if (source === 'custom' && customParsedPayload) {
-      const t0 = performance.now();
-      if (customPayloadKind === 'otel') viz.traceData = customParsedPayload;
-      else viz.logData = { logs: customParsedPayload, config: readTransformConfigFromInputs() };
-      updateMetricsStrip(performance.now() - t0);
+      if (customPayloadKind === 'otel') {
+        const t0 = performance.now();
+        viz.traceData = customParsedPayload;
+        updateMetricsStrip(performance.now() - t0);
+      } else {
+        loadLogs(customParsedPayload, switchedSource);
+      }
       syncShellAndCarriers();
     }
   }
@@ -1035,13 +1281,11 @@
         customPayloadKind = 'otel';
         msgEl.style.color = 'var(--g-success)';
         msgEl.textContent = `Loaded OTLP TraceData from ${label}`;
-      } else if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0] === 'object') {
+      } else if (Array.isArray(parsed) && parsed.length > 0 && parsed[0] !== null && typeof parsed[0] === 'object' && !Array.isArray(parsed[0])) {
         customParsedPayload = parsed;
         customPayloadKind = 'logs';
-        populateFieldSuggestions(parsed);
-        guessLogMapping(parsed);
         msgEl.style.color = 'var(--g-success)';
-        msgEl.textContent = `Loaded ${parsed.length.toLocaleString()} log records from ${label} — review field mappings below`;
+        msgEl.textContent = `Loaded ${parsed.length.toLocaleString()} log records from ${label}; see the field mapping below`;
       } else {
         throw new Error('Expected {"resourceSpans":[...]} or a non-empty array of JSON log objects');
       }
@@ -1084,7 +1328,8 @@
   $('pg-syn-regen').addEventListener('click', () => { clearActivePreset(); void loadSelectedDataset(); });
   $('pg-syn-n').addEventListener('change', () => { clearActivePreset(); void loadSelectedDataset(); });
   $('pg-syn-mode').addEventListener('change', () => { clearActivePreset(); void loadSelectedDataset(); });
-  $('pg-tf-apply').addEventListener('click', () => { clearActivePreset(); void loadSelectedDataset(); });
+  $('pg-tf-apply').addEventListener('click', () => { clearActivePreset(); rerunMapping({ reset: false }); });
+  $('pg-tf-reset').addEventListener('click', () => { clearActivePreset(); rerunMapping({ reset: true }); });
   $('pg-tf-rules').addEventListener('change', () => { clearActivePreset(); void loadSelectedDataset(); });
   $('pg-tf-defkind').addEventListener('change', () => { clearActivePreset(); void loadSelectedDataset(); });
 
