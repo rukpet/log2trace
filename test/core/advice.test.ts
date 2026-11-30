@@ -302,6 +302,26 @@ test('paths that are not fields, and span kinds that do not exist, are rejected 
   assert.match(warnings, /-> Gateway, rejected because 'Gateway' is not a span kind/);
 });
 
+test('an answer with its reasons in place of the paths is not used at all, with one warning', async () => {
+  // a real claude -p answer for demo/logs.json that ignored the schema
+  const legacy = JSON.parse(read('demo/logs.json')) as object[];
+  const heuristic = inferTransformConfig(legacy);
+  const answer = {
+    traceIdField: 'text.BTMID',
+    serviceNameField: 'text.Application holds versioned application names (34 values).',
+    spanNameField: 'text.Action is fully filled with 53 operation names that vary within a trace.',
+    statusCodeField: 'text.Code is zero in 90% of records and non-zero otherwise, which fits an error code.',
+    spanKindRules: 'No categorical field reliably signals incoming or outgoing calls, so no rules are added.',
+  };
+  const result = await inferWithAdvisor(legacy, async () => answer);
+  assert.deepEqual(result.config, heuristic.config);
+  assert.equal(result.choices.traceIdField.source, 'heuristic', 'not even the valid role is taken');
+  const extra = result.warnings.filter((warning) => !heuristic.warnings.includes(warning));
+  assert.equal(extra.length, 1);
+  assert.match(extra[0], /did not follow the schema \(3 roles hold text instead of a field path\)/);
+  assert.equal(result.advisorError, extra[0]);
+});
+
 test('fenced JSON is read; the role with an unknown path keeps the heuristic and warns', async () => {
   const result = await inferWithAdvisor(fintech, recorded(fixture('fintech-fenced.txt')));
   assert.equal(result.choices.traceIdField.source, 'model');

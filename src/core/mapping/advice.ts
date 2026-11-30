@@ -541,6 +541,20 @@ function proposalFor(answer: Record<string, unknown>, role: MappingRole): Propos
   return { value: raw };
 }
 
+/**
+ * How many field roles of the answer hold text rather than a path: a value with whitespace that is not
+ * a field of the logs (a path that is merely wrong, such as `trace.identifier`, is rejected role by role).
+ */
+function proseInPaths(answer: Record<string, unknown>, data: ProfileData): number {
+  let roles = 0;
+  for (const role of MAPPING_ROLES) {
+    const proposal = proposalFor(answer, role);
+    if (proposal === undefined || 'invalid' in proposal) continue;
+    if (pathsOf(proposal.value).some((path) => /\s/.test(path) && !data.columns.has(path))) roles++;
+  }
+  return roles;
+}
+
 function reasonFor(answer: Record<string, unknown>, role: string): string | undefined {
   const reasons = answer.reasons;
   if (typeof reasons !== 'object' || reasons === null) return undefined;
@@ -943,6 +957,12 @@ export async function inferWithAdvisor(
   }
   try {
     const parsed = parseAdvice(answer);
+    // Text in place of a path means the model did not follow the schema (it wrote its reasons where the
+    // paths go): none of the answer is trusted, and one warning says so instead of one per role.
+    const prose = proseInPaths(parsed, data);
+    if (prose > 0) {
+      return kept(`The model's answer could not be used: it did not follow the schema (${prose === 1 ? 'a role holds' : `${prose} roles hold`} text instead of a field path). The mapping was inferred without it.`);
+    }
     const verdict = validate(logs, data, heuristic, parsed, { fixed, sampleSize });
     return { ...merge(logs, heuristic, verdict, sampleSize), sent: request };
   } catch (error) {

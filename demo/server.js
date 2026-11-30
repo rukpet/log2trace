@@ -70,8 +70,10 @@ function resolveRequestPath(rawPathname) {
 // POST /api/mapping-advice: an example endpoint for the `mapping-advisor` attribute.
 //
 // Takes the request of the library ({ prompt, schema, profile }), gives the prompt to `claude -p` on
-// standard input and returns the JSON object in its answer. Only the prompt is used, it never goes
-// into an argument or a shell, and no request body is logged. In a real page, provide your own URL.
+// standard input and returns the JSON object in its answer. The schema goes to `--json-schema`, so the
+// answer has its shape; that argument is passed only when claude starts without a shell (on Windows the
+// claude.exe behind the npm shim), otherwise the answer is read from the text. No request body is
+// logged. In a real page, provide your own URL.
 // ---------------------------------------------------------------------------
 
 const ADVICE_PATH = '/api/mapping-advice';
@@ -147,6 +149,25 @@ function findClaude() {
   return null;
 }
 
+/**
+ * How to start `claude` without a shell: the npm shim `claude.cmd` on Windows only runs a `claude.exe`
+ * next to it, which can be started directly. `shell` is true when no such program is found.
+ */
+function claudeCommand(file) {
+  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { file, shell: false };
+  try {
+    const target = /"%~?dp0%?\\([^"%]+\.exe)"/i.exec(fs.readFileSync(file, 'utf8'))?.[1];
+    if (target !== undefined) {
+      const exe = path.join(path.dirname(file), target);
+      if (fs.statSync(exe).isFile()) return { file: exe, shell: false };
+    }
+  } catch {}
+  return { file, shell: true };
+}
+
+/** Largest schema passed on the command line (Windows allows about 32,000 characters in all). */
+const ADVICE_MAX_SCHEMA = 24 * 1024;
+
 /** Stop a process and what it started (on Windows `claude.cmd` runs through cmd.exe, so the tree goes). */
 function killTree(child) {
   if (child.pid === undefined) return;
@@ -158,18 +179,19 @@ function killTree(child) {
 }
 
 /**
- * Run `claude -p` with the prompt on standard input; resolves to its output text. Rejects with an Error
- * whose `code` is `'timeout'` or `'failed'`, or `'missing'` when `claude` cannot be started.
+ * Run `claude -p` with the prompt on standard input; resolves to its output text. With `schema` (JSON
+ * text), claude must answer in that shape and prints a JSON envelope with `structured_output`. Rejects
+ * with an Error whose `code` is `'timeout'` or `'failed'`, or `'missing'` when `claude` cannot be started.
  */
-function runClaude(file, prompt, res) {
+function runClaude(command, prompt, res, schema) {
   return new Promise((resolve, reject) => {
     const fail = (code, message) => reject(Object.assign(new Error(message), { code }));
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'log2trace-advice-'));
-    // Windows cannot start a .cmd or .bat without a shell. The command line is then built from constants only.
-    const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(file);
-    const child = needsShell
-      ? spawn(`"${file}" ${CLAUDE_ARGS.map((a) => (a === '' ? '""' : a)).join(' ')}`, { shell: true, windowsHide: true, cwd })
-      : spawn(file, CLAUDE_ARGS, { windowsHide: true, cwd });
+    // Through a shell (a .cmd with no program next to it) the command line is built from constants only,
+    // so the schema, which holds paths from the logs, is passed only when no shell is involved.
+    const child = command.shell
+      ? spawn(`"${command.file}" ${CLAUDE_ARGS.map((a) => (a === '' ? '""' : a)).join(' ')}`, { shell: true, windowsHide: true, cwd })
+      : spawn(command.file, schema === undefined ? CLAUDE_ARGS : [...CLAUDE_ARGS, '--output-format', 'json', '--json-schema', schema], { windowsHide: true, cwd });
     let output = '';
     let errors = '';
     let settled = false;
@@ -243,6 +265,18 @@ function extractJsonObject(full) {
   return undefined;
 }
 
+/** The answer in claude's `--output-format json` envelope, given with `--json-schema`; `undefined` if none. */
+function structuredOutput(output) {
+  try {
+    const envelope = JSON.parse(output);
+    const answer = envelope?.structured_output;
+    if (envelope?.is_error === true || answer === null || typeof answer !== 'object' || Array.isArray(answer)) return undefined;
+    return answer;
+  } catch {
+    return undefined;
+  }
+}
+
 async function handleMappingAdvice(req, res) {
   const refused = adviceAllowed(req);
   if (refused !== undefined) {
@@ -276,8 +310,9 @@ async function answerMappingAdvice(req, res) {
     return;
   }
   let prompt;
+  let schemaValue;
   try {
-    prompt = JSON.parse(body)?.prompt;
+    ({ prompt, schema: schemaValue } = JSON.parse(body) ?? {});
   } catch {
     sendText(res, 400, 'The body must be JSON: { prompt, schema, profile }.');
     return;
@@ -291,15 +326,19 @@ async function answerMappingAdvice(req, res) {
     sendText(res, 501, 'This demo server answers mapping requests with the claude command line, and `claude` is not on the PATH of the server. Install Claude Code, or give mapping-advisor another URL.');
     return;
   }
+  const command = claudeCommand(file);
+  // The schema of the request makes claude answer in its shape (every role an enum of the real paths).
+  const schemaText = schemaValue !== null && typeof schemaValue === 'object' && !Array.isArray(schemaValue) ? JSON.stringify(schemaValue) : '';
+  const schema = !command.shell && schemaText !== '' && schemaText.length <= ADVICE_MAX_SCHEMA ? schemaText : undefined;
   const started = Date.now();
   try {
-    const output = await runClaude(file, prompt, res);
-    const answer = extractJsonObject(output);
+    const output = await runClaude(command, prompt, res, schema);
+    const answer = schema === undefined ? extractJsonObject(output) : structuredOutput(output);
     if (answer === undefined) {
-      sendText(res, 502, 'claude did not answer with a JSON object.');
+      sendText(res, 502, schema === undefined ? 'claude did not answer with a JSON object.' : 'claude did not return an answer in the shape of the schema.');
       return;
     }
-    console.log(`mapping-advice: answered in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    console.log(`mapping-advice: answered in ${((Date.now() - started) / 1000).toFixed(1)} s${schema === undefined ? ' (no schema enforced)' : ''}`);
     sendJson(res, 200, answer);
   } catch (error) {
     console.log(`mapping-advice: ${error.code ?? 'failed'} after ${((Date.now() - started) / 1000).toFixed(1)} s`);
