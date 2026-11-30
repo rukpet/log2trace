@@ -96,10 +96,13 @@ test('transformLogs accepts keys with dots as mapped fields', () => {
 
 test('tryParseTimestampNano agrees with the transform on parsable values and gives undefined on the rest', () => {
   const parsable: Array<[string | number, bigint]> = [
-    [999_999_999_999, 999_999_999_999_000_000n],              // millis (up to 1e12)
-    [1_700_000_000_123, 1_700_000_000_123_000n],              // micros (above 1e12)
-    [1_700_000_000_123_456_789, 1_700_000_000_123_456_768n],  // nanos as a double (above 1e15)
-    ['999999999999', 999_999_999_999_000_000n],
+    [1_500, 1_500_000_000n],                                  // small numbers stay relative milliseconds
+    [1_700_000_000_123, 1_700_000_000_123_000_000n],          // epoch millis (below 1e14)
+    [99_999_999_999_999, 99_999_999_999_999_000_000n],        // still millis
+    [1_700_000_000_123_456, 1_700_000_000_123_456_000n],      // epoch micros (from 1e14)
+    [1_700_000_000_123_456_789, 1_700_000_000_123_456_768n],  // epoch nanos as a double (from 1e17)
+    ['1700000000123', 1_700_000_000_123_000_000n],
+    ['1700000000123456', 1_700_000_000_123_456_000n],
     ['1700000000123456789', 1_700_000_000_123_456_789n],
     ['2026-01-15T10:00:00.025Z', 1_768_471_200_025_000_000n],
     ['2026-01-15T10:00:00.025', 1_768_471_200_025_000_000n],
@@ -107,7 +110,7 @@ test('tryParseTimestampNano agrees with the transform on parsable values and giv
   ];
   for (const [value, nanos] of parsable) assert.equal(tryParseTimestampNano(value), nanos, String(value));
 
-  for (const value of ['', 'not a time', 'OK', undefined, true, null as never]) {
+  for (const value of ['', 'not a time', 'OK', undefined, true, null as never, Number.NaN]) {
     assert.equal(tryParseTimestampNano(value), undefined, String(value));
   }
 });

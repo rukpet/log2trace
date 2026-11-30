@@ -127,6 +127,9 @@ function makeSpanId(input: string): string {
     .join('');
 }
 
+const MICRO_BAND = 100_000_000_000_000n;       // 1e14: from here an epoch number is microseconds
+const NANO_BAND = 100_000_000_000_000_000n;    // 1e17: from here an epoch number is nanoseconds
+
 /**
  * Convert a timestamp value to nanoseconds (bigint).
  *
@@ -136,18 +139,22 @@ function makeSpanId(input: string): string {
 export function tryParseTimestampNano(value: FieldValue): bigint | undefined {
   if (typeof value === 'bigint') return value;
 
+  // Epoch numbers are told apart by magnitude: a current epoch is about 1.7e12 in
+  // milliseconds, 1.7e15 in microseconds and 1.7e18 in nanoseconds. Anything below
+  // 1e14 is milliseconds, which keeps small relative values working as they are.
   if (typeof value === 'number') {
-    if (value > 1e15) return BigInt(Math.trunc(value));          // already nanos
-    if (value > 1e12) return BigInt(Math.trunc(value)) * 1_000n; // micros
-    return BigInt(Math.trunc(value)) * 1_000_000n;                // millis
+    if (!Number.isFinite(value)) return undefined;
+    if (value >= 1e17) return BigInt(Math.trunc(value));          // nanos
+    if (value >= 1e14) return BigInt(Math.trunc(value)) * 1_000n; // micros
+    return BigInt(Math.trunc(value)) * 1_000_000n;                 // millis
   }
 
   if (typeof value === 'string') {
-    // Pure numeric string
+    // Pure numeric string (same bands as numbers)
     if (/^\d+$/.test(value)) {
       const n = BigInt(value);
-      if (n > 1_000_000_000_000_000n) return n;        // nanos
-      if (n > 1_000_000_000_000n) return n * 1_000n;   // micros
+      if (n >= NANO_BAND) return n;                    // nanos
+      if (n >= MICRO_BAND) return n * 1_000n;          // micros
       return n * 1_000_000n;                             // millis
     }
     // ISO 8601 — if no timezone suffix, treat as UTC to avoid local-time skew
