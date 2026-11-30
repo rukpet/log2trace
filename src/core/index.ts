@@ -52,6 +52,10 @@ export type { LogProfile, FieldProfile, FieldType, SubsetRelation, TimeFormat, T
 export { assessMapping } from './mapping/assess.ts';
 export type { MappingQuality, MappingAssessment } from './mapping/assess.ts';
 export { describeMapping, mappingToAttributes } from './mapping/describe.ts';
+export { inferWithAdvisor } from './mapping/advice.ts';
+export type { Advisor, AdvisedMapping, AdvisorRequest, AdvisorProfile, AdvisorField, AdvisorDraftRole, AdvisorKindSuggestion, AdvisorOptions } from './mapping/advice.ts';
+export { urlAdvisor, chromeAdvisor } from './mapping/advisors.ts';
+export type { UrlAdvisorOptions, AdvisorFetch, AdvisorResponse } from './mapping/advisors.ts';
 
 // What to show about a span
 export { describeSpan } from './describe.ts';

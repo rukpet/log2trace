@@ -62,7 +62,7 @@ import type { ViewOptions } from '../kit/view-options.ts';
 import { DetailPanel } from '../shell/detail.ts';
 import { FilterBar } from '../shell/filter-bar.ts';
 import { createLegend } from '../shell/legend.ts';
-import { attributeString, wasInferred } from '../shell/mapping-model.ts';
+import { copyableMapping, wasInferred } from '../shell/mapping-model.ts';
 import { createCopyAttributes, createMappingButton, type MappingButton } from '../shell/mapping-panel.ts';
 import * as shellStyles from '../shell/shell.css.ts';
 import { createToolbar, type Toolbar } from '../shell/toolbar.ts';
@@ -79,7 +79,7 @@ import { WaterfallView, waterfallDefinition } from '../views/waterfall/view.ts';
 import { isTransformReady, kindColorOverrides, mergeConfig, readConfig, readViews, type TraceVisualizerConfig } from './config.ts';
 import { fetchJson, indexLogs, payloadToIndex } from './data-source.ts';
 import { FilterController } from './filter-controller.ts';
-import { MappingError, MappingState, mappingSource } from './mapping-state.ts';
+import { MappingError, MappingState, mappingSource, type MappingChange } from './mapping-state.ts';
 import * as styles from './element.css.ts';
 
 registerView(waterfallDefinition);
@@ -120,7 +120,7 @@ const OBSERVED = [
   'trace-id-field', 'span-group-fields', 'span-name-field', 'service-name-field', 'timestamp-field',
   'end-time-field', 'parent-span-id-field', 'parent-span-lookup-fields', 'span-id-field', 'status-code-field', 'default-span-kind',
   'height', 'span-height', 'span-padding', 'gutter-width', 'show-legend', 'full-width', 'detail-panel-width',
-  'kind-colors', 'color-scheme', 'auto-fetch', 'auto-mapping',
+  'kind-colors', 'color-scheme', 'auto-fetch', 'auto-mapping', 'mapping-advisor',
 ];
 
 /** What the status message says, or nothing when the view is showing data. */
@@ -164,7 +164,11 @@ export class TraceVisualizerElement extends HTMLElement {
   private readonly filters: FilterController<FilterBar>;
   private readonly mappingButton: MappingButton;
   /** The mapping inference chose for the logs on screen, and when to choose again. */
-  private readonly mappingState = new MappingState((result) => this.mappingChanged(result));
+  private readonly mappingState = new MappingState(
+    (result, change) => this.mappingChanged(result, change),
+    // a model's answer that changes the mapping shows the same logs again with it
+    { config: () => this.config, refined: (logs, config) => this.accept(indexLogs(logs, config)) },
+  );
   /** Whether the detail panel shows the mapping rather than the selected span. */
   private showingMapping = false;
   private mappingVersion = 0;
@@ -480,7 +484,7 @@ export class TraceVisualizerElement extends HTMLElement {
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
     if (oldValue === newValue) return;
     // another source of logs, or inference switched on or off: the next load maps the logs again
-    if (name === 'auto-mapping' || name === 'data-url') this.mappingState.invalidate();
+    if (name === 'auto-mapping' || name === 'data-url' || name === 'mapping-advisor') this.mappingState.invalidate();
     if (this.connected === null) return;
     switch (name) {
       case 'theme':
@@ -758,7 +762,7 @@ export class TraceVisualizerElement extends HTMLElement {
   // ---------------------------------------------------------------------------
 
   /** The applied mapping changed: the button, the panel if it is open, and the page. */
-  private mappingChanged(result: MappingResult | null): void {
+  private mappingChanged(result: MappingResult | null, change: MappingChange): void {
     const inferred = result !== null && wasInferred(result);
     this.mappingButton.set(inferred ? result : null);
     if (inferred) this.mappingVersion++;
@@ -766,7 +770,8 @@ export class TraceVisualizerElement extends HTMLElement {
       if (inferred) this.renderMapping(result);
       else this.closeMapping();
     }
-    if (inferred) {
+    // a model that only added reasons or a warning is not news for the page: the config is the same
+    if (inferred && change === 'applied') {
       this.emit('mapping-applied', { config: result.config, choices: result.choices, warnings: result.warnings, source: mappingSource(result) });
     }
   }
@@ -788,7 +793,7 @@ export class TraceVisualizerElement extends HTMLElement {
   }
 
   private renderMapping(result: MappingResult): void {
-    const actions = result.config === null ? [] : [createCopyAttributes(attributeString(result.config))];
+    const actions = result.config === null ? [] : [createCopyAttributes(copyableMapping(result))];
     this.detail.show(`mapping:${this.mappingVersion}`, describeMapping(result), { label: 'Mapping', actions });
   }
 

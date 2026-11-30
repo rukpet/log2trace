@@ -247,8 +247,26 @@
               <div class="map-actions">
                 <button type="button" class="btn btn--sm" id="pg-tf-apply" title="Infer the mapping again: fields you edited are kept, the others are re-inferred around them">Re-run</button>
                 <button type="button" class="btn btn--sm" id="pg-tf-reset" title="Forget every edit and infer the whole mapping from the logs again">Reset to inferred</button>
-                <!-- Stage 4: the "Ask AI" button goes here, next to Re-run. -->
+                <button type="button" class="btn btn--sm" id="pg-tf-ask" title="Send the field names, counts and the real values of short categorical fields (never free text or whole records) to the model chosen below, and apply its answer where it holds up">Ask AI</button>
+                <span class="map-ai-status" id="pg-ai-status" role="status"></span>
               </div>
+              <!-- A language model may refine the inferred mapping. Nothing leaves the browser until "Ask AI" is clicked. -->
+              <div class="map-ai">
+                <label for="pg-ai-model">Model</label>
+                <select class="ctrl-select" id="pg-ai-model">
+                  <option value="url" selected>URL</option>
+                  <option value="chrome" id="pg-ai-chrome" disabled>Chrome built-in (not available in this browser)</option>
+                </select>
+                <input type="text" class="ctrl-input" id="pg-ai-url" aria-label="Mapping advice URL" value="/api/mapping-advice" spellcheck="false" autocomplete="off">
+              </div>
+              <p class="map-help" id="pg-ai-help">
+                Your file stays in this browser until you click <strong>Ask AI</strong>. Then the field names, counts and the real values of short categorical fields (not free text, not whole records) go to the URL above, or stay on this device with the Chrome model. The answer is checked and applied only where the trace is no worse.
+              </p>
+              <div class="map-kinds" id="pg-ai-kinds" hidden></div>
+              <details class="map-sent" id="pg-ai-sent" hidden>
+                <summary>What was sent</summary>
+                <pre id="pg-ai-sent-text"></pre>
+              </details>
             </div>
           </div>
         </details>
@@ -519,7 +537,7 @@
 </div>
 
 <script type="module">
-  import { formatDuration, inferTransformConfig, assessMapping, profileLogs, mappingToAttributes, MAPPING_ROLES } from './dist/log2trace.min.js';
+  import { formatDuration, inferTransformConfig, inferWithAdvisor, urlAdvisor, chromeAdvisor, assessMapping, profileLogs, mappingToAttributes, MAPPING_ROLES } from './dist/log2trace.min.js';
   import { generateTrace, generateFlatLogs, FLAT_TRANSFORM_CONFIG } from './perf-gen.js';
   import {
     initGuideShell,
@@ -607,8 +625,12 @@
     userSet: new Set(),
     /** Optional roles the user emptied: Re-run keeps them empty instead of filling them in again. */
     userCleared: new Set(),
+    /** Counts field edits and re-runs, so an answer that arrives after them can tell it is stale. */
+    edits: 0,
     /** Per role, what inference offered ({ path, confidence, reason }), to pick from. */
     suggestions: {},
+    /** Span kind rules a model suggested and validation accepted; dropped when inference runs again. */
+    modelRules: null,
   };
   /** Arguments of the last renderGeneratedCode() call, so the code follows field edits without rebuilding the views. */
   let lastCodeArgs = null;
@@ -709,6 +731,7 @@
   }
 
   function onFieldEdited(role) {
+    mapState.edits++;
     if (inputValue(role).length > 0) {
       mapState.userSet.add(role);
       mapState.userCleared.delete(role);
@@ -722,30 +745,23 @@
     refreshGeneratedCode();
   }
 
-  /**
-   * Infer the mapping and fill the fields. With `keepEdits` the fields the user edited are passed as
-   * `fixed` and the rest is re-inferred around them; without it nothing is fixed.
-   */
-  function inferMapping(logs, { keepEdits }) {
+  /** The fields the user edited (and the optional end time and default kind), as `fixed` for an inference. */
+  function fixedFromEdits() {
     const fixed = {};
-    if (keepEdits) {
-      for (const role of [...mapState.userSet]) {
-        const value = inputValue(role);
-        if (value.length === 0) mapState.userSet.delete(role);
-        else fixed[role] = value;
-      }
-      const end = $('pg-tf-end').value.trim();
-      if (end) fixed.endTimeField = end;
-      const defKind = $('pg-tf-defkind').value;
-      if (defKind) fixed.defaultSpanKind = defKind;
-    } else {
-      mapState.userSet.clear();
-      mapState.userCleared.clear();
-      $('pg-tf-end').value = '';
-      $('pg-tf-defkind').value = '';
+    for (const role of [...mapState.userSet]) {
+      const value = inputValue(role);
+      if (value.length === 0) mapState.userSet.delete(role);
+      else fixed[role] = value;
     }
+    const end = $('pg-tf-end').value.trim();
+    if (end) fixed.endTimeField = end;
+    const defKind = $('pg-tf-defkind').value;
+    if (defKind) fixed.defaultSpanKind = defKind;
+    return fixed;
+  }
 
-    const result = inferTransformConfig(logs, { fixed });
+  /** Show a mapping result in the fields: what inference (or a model) chose, the badges and the alternatives. */
+  function applyInference(logs, result) {
     mapState.logs = logs;
     mapState.result = result;
     for (const role of MAPPING_ROLES) {
@@ -758,7 +774,90 @@
       ];
     }
     renderAllRoles();
+  }
+
+  /** Forget what a model said: its span kind rules, what was sent, the status line. */
+  function resetAdvice() {
+    mapState.modelRules = null;
+    $('pg-ai-kinds').hidden = true;
+    $('pg-ai-kinds').textContent = '';
+    $('pg-ai-sent').hidden = true;
+    $('pg-ai-sent-text').textContent = '';
+    $('pg-ai-status').textContent = '';
+  }
+
+  /**
+   * Infer the mapping and fill the fields. With `keepEdits` the fields the user edited are passed as
+   * `fixed` and the rest is re-inferred around them; without it nothing is fixed.
+   */
+  function inferMapping(logs, { keepEdits }) {
+    let fixed = {};
+    if (keepEdits) {
+      fixed = fixedFromEdits();
+    } else {
+      mapState.userSet.clear();
+      mapState.userCleared.clear();
+      $('pg-tf-end').value = '';
+      $('pg-tf-defkind').value = '';
+    }
+
+    const result = inferTransformConfig(logs, { fixed });
+    applyInference(logs, result);
+    resetAdvice();
     return result;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Ask AI: a language model refines the inferred mapping. The request goes out only when the button is
+  // clicked; the answer is validated by the core and applied where the trace is no worse.
+  // ---------------------------------------------------------------------------
+  function selectedAdvisor() {
+    return $('pg-ai-model').value === 'chrome'
+      ? chromeAdvisor()
+      : urlAdvisor($('pg-ai-url').value.trim() || '/api/mapping-advice');
+  }
+
+  async function askAi() {
+    const logs = mapState.logs;
+    if (!logs) return;
+    const edits = mapState.edits;
+    const button = $('pg-tf-ask');
+    const status = $('pg-ai-status');
+    button.disabled = true;
+    status.textContent = 'Asking…';
+    let result;
+    try {
+      result = await inferWithAdvisor(logs, selectedAdvisor(), { fixed: fixedFromEdits() });
+    } catch (error) {
+      // inferWithAdvisor keeps the heuristic when the model fails; this is for anything unexpected
+      button.disabled = false;
+      status.textContent = '';
+      showQuality(null, [error instanceof Error ? error.message : String(error)]);
+      return;
+    }
+    button.disabled = false;
+    // other logs were loaded while the model was thinking: its answer is for the old ones
+    if (mapState.logs !== logs) { status.textContent = ''; return; }
+    // the fields were edited or re-run meanwhile: do not overwrite them with an answer to the old ones
+    if (mapState.edits !== edits) { status.textContent = 'The fields changed while the model was answering; ask again.'; return; }
+
+    applyInference(logs, result);
+    mapState.modelRules = result.spanKinds ? result.spanKinds.rules : null;
+    const fromModel = Object.values(result.choices).some((choice) => choice.source === 'model') || mapState.modelRules !== null;
+    status.textContent = fromModel ? 'Applied what the model suggested.' : 'The model changed nothing.';
+
+    const kinds = $('pg-ai-kinds');
+    kinds.hidden = result.spanKinds === undefined;
+    kinds.textContent = result.spanKinds === undefined ? '' : `Span kinds from the model: ${result.spanKinds.rules
+      .map((rule) => `${Object.entries(rule.match).map(([field, value]) => `${field} = ${value}`).join(', ')} → ${rule.kind}`)
+      .join('; ')}. ${result.spanKinds.reason}`;
+
+    // Exactly what went out, as text: JSON.stringify output goes in through textContent, never as markup.
+    $('pg-ai-sent-text').textContent = JSON.stringify(result.sent, null, 2);
+    $('pg-ai-sent').hidden = false;
+
+    buildLogTrace(logs);
+    syncShellAndCarriers();
   }
 
   /** The quality strip under the stage: what the mapping produced, and the warnings. */
@@ -824,6 +923,7 @@
   function rerunMapping({ reset }) {
     const logs = mapState.logs;
     if (!logs) return;
+    mapState.edits++;
     inferMapping(logs, { keepEdits: !reset });
     buildLogTrace(logs);
     syncShellAndCarriers();
@@ -861,6 +961,8 @@
     if ($('pg-source').value === 'fintech' && $('pg-tf-rules').checked) {
       cfg.spanKindRules = FINTECH_LOG_RULES;
     }
+    // what a model suggested for span kinds (its rules replace the preset ones)
+    if (mapState.modelRules && mapState.modelRules.length > 0) cfg.spanKindRules = mapState.modelRules;
     return cfg;
   }
 
@@ -1330,6 +1432,17 @@
   $('pg-syn-mode').addEventListener('change', () => { clearActivePreset(); void loadSelectedDataset(); });
   $('pg-tf-apply').addEventListener('click', () => { clearActivePreset(); rerunMapping({ reset: false }); });
   $('pg-tf-reset').addEventListener('click', () => { clearActivePreset(); rerunMapping({ reset: true }); });
+  $('pg-tf-ask').addEventListener('click', () => { clearActivePreset(); void askAi(); });
+  $('pg-ai-model').addEventListener('change', () => { $('pg-ai-url').hidden = $('pg-ai-model').value === 'chrome'; });
+  // The Chrome built-in model can be picked only where the Prompt API says it can run.
+  if (typeof globalThis.LanguageModel?.availability === 'function') {
+    globalThis.LanguageModel.availability().then((availability) => {
+      if (availability === 'unavailable') return;
+      const option = $('pg-ai-chrome');
+      option.disabled = false;
+      option.textContent = availability === 'available' ? 'Chrome built-in' : 'Chrome built-in (downloads the model on first use)';
+    }).catch(() => {});
+  }
   $('pg-tf-rules').addEventListener('change', () => { clearActivePreset(); void loadSelectedDataset(); });
   $('pg-tf-defkind').addEventListener('change', () => { clearActivePreset(); void loadSelectedDataset(); });
 

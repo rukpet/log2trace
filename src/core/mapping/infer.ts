@@ -19,7 +19,7 @@
  * Headless: no DOM, no browser globals.
  */
 
-import type { FieldValue, TransformConfig } from '../config.ts';
+import type { FieldValue, SpanKindRule, TransformConfig } from '../config.ts';
 import { getField } from '../transform.ts';
 import { assessMapping, groupByField, pickTraces, runTrial, type Groups, type MappingQuality, type Trial } from './assess.ts';
 import { DEFAULT_SAMPLE_SIZE, profileData, type Column, type FieldProfile, type TimeFormat } from './profile.ts';
@@ -72,6 +72,18 @@ export interface MappingResult {
   quality: MappingQuality | null;
   /** Things worth a second look, in plain English (a status field that marks every span as an error, unparsed times). */
   warnings: string[];
+  /**
+   * Span kind rules a language model suggested and validation accepted (see `inferWithAdvisor`); they are
+   * also in `config.spanKindRules`. Heuristic inference never sets this.
+   */
+  spanKinds?: {
+    /** The rules, one field and value each. */
+    rules: SpanKindRule[];
+    /** Why, in the model's words. */
+    reason: string;
+    /** Always `model` today. */
+    source: MappingSource;
+  };
 }
 
 /** Options of {@link inferTransformConfig}. */

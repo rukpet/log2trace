@@ -29,6 +29,26 @@ export function attributeString(config: TransformConfig, separator = ' '): strin
     .join(separator);
 }
 
+/** The `<span-kind-rule>` elements for rules a model suggested, one per line; they go inside `<trace-visualizer>`. */
+export function spanKindRuleMarkup(result: MappingResult): string[] {
+  if (result.spanKinds === undefined) return [];
+  const escape = (text: string): string => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+  const lines: string[] = [];
+  for (const rule of result.spanKinds.rules) {
+    const entries = Object.entries(rule.match);
+    if (entries.length !== 1) continue;
+    const [[field, value]] = entries;
+    lines.push(`<span-kind-rule match-field="${escape(field)}" match-value="${escape(value)}" kind="${escape(rule.kind)}"></span-kind-rule>`);
+  }
+  return lines;
+}
+
+/** What "Copy as attributes" copies: the attributes, then the `<span-kind-rule>` children a model suggested, if any. */
+export function copyableMapping(result: MappingResult): string {
+  if (result.config === null) return '';
+  return [attributeString(result.config), ...spanKindRuleMarkup(result)].join('\n');
+}
+
 /** The accessible name of the button: it says so when the mapping has a marker. */
 export function mappingButtonLabel(result: MappingResult): string {
   return needsReview(result) ? 'Mapping, has warnings or low-confidence fields' : 'Mapping';

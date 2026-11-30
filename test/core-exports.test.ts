@@ -20,6 +20,7 @@ const EXPECTED_EXPORTS = [
   'assessMapping',
   'buildQueryParams',
   'buildSpanIndex',
+  'chromeAdvisor',
   'compileFilters',
   'createTraceStore',
   'defineSelector',
@@ -33,6 +34,7 @@ const EXPECTED_EXPORTS = [
   'getField',
   'hoveredSpan',
   'inferTransformConfig',
+  'inferWithAdvisor',
   'mappingToAttributes',
   'matchSpans',
   'matchSummary',
@@ -43,6 +45,7 @@ const EXPECTED_EXPORTS = [
   'spanSetOf',
   'touches',
   'transformLogs',
+  'urlAdvisor',
 ];
 
 test('core exports exactly the documented names', () => {

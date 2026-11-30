@@ -383,6 +383,7 @@ test.describe('Automatic mapping', () => {
     await harness.openBlank();
     const viz = await harness.mount({ attrs: { height: '480', 'auto-mapping': '', 'data-url': '/fixtures/fintech-logs.json' } });
     await expectSpans(viz, 21);
+    await expect(waterfallRows(viz).first()).toBeVisible(); // the rows are drawn a frame after the data arrives
     const inferredRows = await waterfallRows(viz).allTextContents();
 
     await page.evaluate(() => {
@@ -401,6 +402,7 @@ test.describe('Automatic mapping', () => {
 
     const pinned = await harness.mount({ id: 'pinned', attrs: { height: '480', 'data-url': '/fixtures/fintech-logs.json', ...attrs } });
     await expectSpans(pinned, 21);
+    await expect(waterfallRows(pinned).first()).toBeVisible();
     expect(await waterfallRows(pinned).allTextContents()).toEqual(inferredRows);
   });
 
@@ -422,5 +424,87 @@ test.describe('Automatic mapping', () => {
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }));
     await panel.getByRole('button', { name: 'Copy as attributes' }).click();
     await expect(fallback).toBeVisible();
+  });
+
+  /** Mount a fintech element with `mapping-advisor`, recording every `mapping-applied` detail on `window`. */
+  async function mountWithAdvisor(page: import('@playwright/test').Page, advisor: string): Promise<Locator> {
+    await page.evaluate((url) => {
+      const root = document.getElementById('root');
+      if (root === null) throw new Error('Missing #root');
+      const seen: unknown[] = [];
+      (window as unknown as { __applied: unknown[] }).__applied = seen;
+      document.addEventListener('mapping-applied', (event) => seen.push((event as CustomEvent).detail));
+      const el = document.createElement('trace-visualizer');
+      el.id = 'viz';
+      el.setAttribute('height', '520');
+      el.setAttribute('auto-mapping', '');
+      el.setAttribute('mapping-advisor', url);
+      el.setAttribute('data-url', '/fixtures/fintech-logs.json');
+      root.replaceChildren(el);
+    }, advisor);
+    return page.locator('trace-visualizer#viz');
+  }
+
+  const applied = (page: import('@playwright/test').Page): Promise<Array<{ source: string; config: { spanKindRules?: unknown[] }; warnings: string[] }>> =>
+    page.evaluate(() => (window as unknown as { __applied: never[] }).__applied);
+
+  test('mapping-advisor re-applies the mapping with source model and emits mapping-applied a second time', async ({ page, harness }) => {
+    await harness.openBlank();
+    const viz = await mountWithAdvisor(page, '/fixtures/mapping-advice');
+    await expectSpans(viz, 21);
+    await expect.poll(async () => (await applied(page)).length).toBe(2);
+
+    const [first, second] = await applied(page);
+    expect(first.source).toBe('heuristic');
+    expect(first.config.spanKindRules).toBeUndefined();
+    expect(second.source).toBe('model');
+    expect(second.config.spanKindRules).toHaveLength(7);
+    await expectSpans(viz, 21);
+
+    const mapping = await viz.evaluate((el) => (el as HTMLElement & { mapping: { choices: { traceIdField: { source: string } } } }).mapping);
+    expect(mapping.choices.traceIdField.source).toBe('model');
+
+    // the panel shows the model as the source, its rules, and the markup to copy carries them
+    await viz.getByRole('button', { name: /^Mapping/ }).click();
+    const panel = viz.locator('aside[aria-label="Mapping"]');
+    await expect(panel).toContainText('suggested by a model');
+    await expect(panel).toContainText('Span kinds');
+    await expect(panel).toContainText('component = kafka-producer');
+
+    // what went out: the prompt, the schema and the profile; real categorical values, no free text
+    const sent = await (await page.request.get(`${harness.baseUrl}/fixtures/mapping-advice-last`)).json() as { prompt: string; schema: object; profile: { fields: unknown[] } };
+    expect(Object.keys(sent).sort()).toEqual(['profile', 'prompt', 'schema']);
+    expect(sent.prompt).toContain('grpc-server');
+    expect(sent.prompt).not.toContain('Received capture request');
+    expect(sent.profile.fields.length).toBeGreaterThan(5);
+  });
+
+  test('mapping-advisor without auto-mapping does nothing', async ({ page, harness }) => {
+    await harness.openBlank();
+    const viz = await harness.mount({ attrs: { height: '480', 'mapping-advisor': '/fixtures/mapping-advice', 'data-url': '/fixtures/fintech-logs.json' } });
+    await expect(viz.locator('[role="status"]:not([aria-live])')).toContainText('auto-mapping');
+    await page.waitForTimeout(200);
+    const sent = await (await page.request.get(`${harness.baseUrl}/fixtures/mapping-advice-last`)).json() as unknown;
+    expect(sent).toBeNull();
+  });
+
+  test('a failing mapping-advisor keeps the heuristic mapping and shows a warning', async ({ page, harness }) => {
+    harness.allowConsoleErrors(); // the browser logs the 502
+    await harness.openBlank();
+    const viz = await mountWithAdvisor(page, '/fixtures/mapping-advice-fail');
+    await expectSpans(viz, 21);
+    const button = viz.getByRole('button', { name: /^Mapping/ });
+    await expect(button).toHaveAttribute('aria-label', 'Mapping, has warnings or low-confidence fields');
+
+    const events = await applied(page);
+    expect(events).toHaveLength(1);
+    expect(events[0].source).toBe('heuristic');
+
+    await button.click();
+    const panel = viz.locator('aside[aria-label="Mapping"]');
+    await expect(panel).toContainText('the advisor answered 502: claude exited with an error');
+    await expect(panel).toContainText('inferred');
+    await expect(panel).not.toContainText('suggested by a model');
+    expect((await applied(page))).toHaveLength(1);
   });
 });

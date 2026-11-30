@@ -2,11 +2,13 @@
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
+import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 const contentTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -64,11 +66,261 @@ function resolveRequestPath(rawPathname) {
   return target === __dirname || target.startsWith(__dirname + path.sep) ? target : null;
 }
 
+// ---------------------------------------------------------------------------
+// POST /api/mapping-advice: an example endpoint for the `mapping-advisor` attribute.
+//
+// Takes the request of the library ({ prompt, schema, profile }), gives the prompt to `claude -p` on
+// standard input and returns the JSON object in its answer. Only the prompt is used, it never goes
+// into an argument or a shell, and no request body is logged. In a real page, provide your own URL.
+// ---------------------------------------------------------------------------
+
+const ADVICE_PATH = '/api/mapping-advice';
+const ADVICE_MAX_BODY = 512 * 1024;
+const ADVICE_TIMEOUT_MS = 90_000;
+const ADVICE_MAX_OUTPUT = 2 * 1024 * 1024;
+// Constant arguments: print mode, no tools (the model only answers), no MCP servers, nothing written to the
+// session history. It runs in an empty temporary folder, so no project settings or CLAUDE.md are loaded.
+const CLAUDE_ARGS = ['-p', '--tools', '', '--strict-mcp-config', '--no-session-persistence'];
+const ADVICE_MAX_ANSWER = 64 * 1024;
+let adviceBusy = false;
+
+/**
+ * Whether a request may use the advice route: it spends the developer's `claude` quota, so only pages
+ * served from this machine may call it. The Host must be a loopback name (this also defeats DNS
+ * rebinding), a browser's Origin must be the same host, and the body must be JSON, which makes a
+ * cross-site browser request send a preflight that this server does not answer.
+ */
+function adviceAllowed(req) {
+  const host = String(req.headers.host ?? '');
+  if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)) return 'This route only answers requests to localhost.';
+  const origin = req.headers.origin;
+  if (origin !== undefined && origin !== `http://${host}`) return 'This route only answers pages served by this server.';
+  if (!/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) return 'The body must be sent as application/json.';
+  return undefined;
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end(text);
+}
+
+function sendJson(res, status, value) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(value));
+}
+
+/** Read a request body as text; `null` when it is larger than `limit` bytes (the rest is dropped). */
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let tooLarge = false;
+    req.on('data', (chunk) => {
+      if (tooLarge) return;
+      size += chunk.length;
+      if (size > limit) {
+        // Answer now instead of reading the rest; the caller closes the connection.
+        tooLarge = true;
+        resolve(null);
+      } else {
+        chunks.push(chunk);
+      }
+    });
+    req.on('end', () => { if (!tooLarge) resolve(Buffer.concat(chunks).toString('utf8')); });
+    req.on('error', reject);
+  });
+}
+
+/** The file to run for `claude`: the first match on PATH (with the Windows extensions), or `null`. */
+function findClaude() {
+  const extensions = process.platform === 'win32'
+    ? (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => e.toLowerCase())
+    : [''];
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+    for (const extension of extensions) {
+      const candidate = path.join(dir, `claude${extension}`);
+      try {
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+/** Stop a process and what it started (on Windows `claude.cmd` runs through cmd.exe, so the tree goes). */
+function killTree(child) {
+  if (child.pid === undefined) return;
+  if (process.platform === 'win32') {
+    spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' }).on('error', () => {});
+  } else {
+    child.kill('SIGKILL');
+  }
+}
+
+/**
+ * Run `claude -p` with the prompt on standard input; resolves to its output text. Rejects with an Error
+ * whose `code` is `'timeout'` or `'failed'`, or `'missing'` when `claude` cannot be started.
+ */
+function runClaude(file, prompt, res) {
+  return new Promise((resolve, reject) => {
+    const fail = (code, message) => reject(Object.assign(new Error(message), { code }));
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'log2trace-advice-'));
+    // Windows cannot start a .cmd or .bat without a shell. The command line is then built from constants only.
+    const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(file);
+    const child = needsShell
+      ? spawn(`"${file}" ${CLAUDE_ARGS.map((a) => (a === '' ? '""' : a)).join(' ')}`, { shell: true, windowsHide: true, cwd })
+      : spawn(file, CLAUDE_ARGS, { windowsHide: true, cwd });
+    let output = '';
+    let errors = '';
+    let settled = false;
+    const done = (action) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fs.rm(cwd, { recursive: true, force: true }, () => {});
+      action();
+    };
+    // The page went away (closed, reloaded): stop claude instead of letting it run to the timeout.
+    res.on('close', () => {
+      if (!res.writableFinished) done(() => { killTree(child); fail('aborted', 'the client closed the request'); });
+    });
+    const timer = setTimeout(() => done(() => {
+      killTree(child);
+      fail('timeout', `claude did not answer within ${ADVICE_TIMEOUT_MS / 1000} seconds`);
+    }), ADVICE_TIMEOUT_MS);
+    child.stdout.on('data', (chunk) => { if (output.length < ADVICE_MAX_OUTPUT) output += chunk; });
+    child.stderr.on('data', (chunk) => { if (errors.length < 2000) errors += chunk; });
+    child.on('error', (error) => done(() => fail(error.code === 'ENOENT' ? 'missing' : 'failed', `could not start claude: ${error.message}`)));
+    child.on('close', (code) => done(() => {
+      if (code === 0) {
+        resolve(output);
+        return;
+      }
+      // stderr stays in this terminal: it can hold paths or tokens that must not go back to a page.
+      if (errors.trim() !== '') console.error(`mapping-advice: claude stderr: ${errors.trim().slice(0, 2000)}`);
+      fail('failed', `claude exited with code ${code}; see the demo server's terminal for details`);
+    }));
+    child.stdin.on('error', () => {}); // claude may exit before it has read everything
+    child.stdin.end(prompt);
+  });
+}
+
+/** The first JSON object in a text that may be fenced or surrounded by prose; `undefined` if there is none. */
+function extractJsonObject(full) {
+  const parse = (candidate) => {
+    try {
+      const value = JSON.parse(candidate);
+      return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const text = full.length > ADVICE_MAX_ANSWER ? full.slice(0, ADVICE_MAX_ANSWER) : full;
+  const whole = parse(text.trim());
+  if (whole) return whole;
+  for (const fence of text.matchAll(/```[a-zA-Z]*\s*([\s\S]*?)```/g)) {
+    const found = parse(fence[1].trim());
+    if (found) return found;
+  }
+  // One linear pass pairs each '{' with its '}' (outside strings); then a bounded number of pairs is tried.
+  const pairs = [];
+  const open = [];
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === '{') open.push(i);
+    else if (ch === '}' && open.length > 0) pairs.push([open.pop(), i]);
+  }
+  pairs.sort((a, b) => a[0] - b[0]);
+  for (const [start, end] of pairs.slice(0, 32)) {
+    const found = parse(text.slice(start, end + 1));
+    if (found) return found;
+  }
+  return undefined;
+}
+
+async function handleMappingAdvice(req, res) {
+  const refused = adviceAllowed(req);
+  if (refused !== undefined) {
+    sendText(res, refused.includes('application/json') ? 415 : 403, refused);
+    return;
+  }
+  if (adviceBusy) {
+    sendText(res, 429, 'Another mapping request is still running; try again when it is done.');
+    return;
+  }
+  adviceBusy = true;
+  try {
+    await answerMappingAdvice(req, res);
+  } finally {
+    adviceBusy = false;
+  }
+}
+
+async function answerMappingAdvice(req, res) {
+  let body;
+  try {
+    body = await readBody(req, ADVICE_MAX_BODY);
+  } catch {
+    sendText(res, 400, 'The request could not be read.');
+    return;
+  }
+  if (body === null) {
+    res.setHeader('Connection', 'close');
+    sendText(res, 413, `The request is larger than ${ADVICE_MAX_BODY / 1024} KB.`);
+    res.on('finish', () => req.destroy());
+    return;
+  }
+  let prompt;
+  try {
+    prompt = JSON.parse(body)?.prompt;
+  } catch {
+    sendText(res, 400, 'The body must be JSON: { prompt, schema, profile }.');
+    return;
+  }
+  if (typeof prompt !== 'string' || prompt.trim() === '') {
+    sendText(res, 400, 'The body must have a prompt (text).');
+    return;
+  }
+  const file = findClaude();
+  if (file === null) {
+    sendText(res, 501, 'This demo server answers mapping requests with the claude command line, and `claude` is not on the PATH of the server. Install Claude Code, or give mapping-advisor another URL.');
+    return;
+  }
+  const started = Date.now();
+  try {
+    const output = await runClaude(file, prompt, res);
+    const answer = extractJsonObject(output);
+    if (answer === undefined) {
+      sendText(res, 502, 'claude did not answer with a JSON object.');
+      return;
+    }
+    console.log(`mapping-advice: answered in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    sendJson(res, 200, answer);
+  } catch (error) {
+    console.log(`mapping-advice: ${error.code ?? 'failed'} after ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    if (error.code === 'aborted') return; // nobody is listening any more
+    sendText(res, error.code === 'missing' ? 501 : 502, error.code === 'missing'
+      ? 'claude could not be started on this server.'
+      : String(error.message).slice(0, 300));
+  }
+}
+
 const server = http.createServer((req, res) => {
   const rawUrl = req.url ?? '/';
   const sepIdx = rawUrl.search(/[?#]/);
   const pathname = sepIdx === -1 ? rawUrl : rawUrl.slice(0, sepIdx);
   const suffix = sepIdx === -1 ? '' : rawUrl.slice(sepIdx);
+
+  // before the /api/ paths below, which serve the generated documentation for GET
+  if (req.method === 'POST' && pathname === ADVICE_PATH) {
+    void handleMappingAdvice(req, res);
+    return;
+  }
 
   if (pathname === '/api' || pathname === '/docs') {
     res.writeHead(301, { Location: `${pathname}/${suffix}` });

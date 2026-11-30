@@ -1,0 +1,24 @@
+Here is the mapping I would use for these logs.
+
+```json
+{
+  "traceIdField": "trace.id",
+  "serviceNameField": "service.name",
+  "spanNameField": "operation",
+  "timestampField": "ts",
+  "spanGroupFields": ["service.name", "operation"],
+  "parentSpanLookupFields": ["caller"],
+  "statusCodeField": "error_code",
+  "spanKindRules": [
+    { "field": "component", "value": "kafka-producer", "kind": "Producer" },
+    { "field": "component", "value": "kafka-consumer", "kind": "Consumer" }
+  ],
+  "reasons": {
+    "traceIdField": "trace.id is the payment flow id.",
+    "statusCodeField": "error_code is zero unless the call failed.",
+    "spanKindRules": "The kafka components are message producers and consumers."
+  }
+}
+```
+
+The status field is the one thing I am less sure about, {as "error_code" is not listed}.

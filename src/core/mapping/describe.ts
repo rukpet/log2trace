@@ -65,6 +65,22 @@ export function describeMapping(result: MappingResult): InfoModel {
     groups: choices.map(([role, choice]) => groupOf(role, choice)),
   }];
 
+  if (result.spanKinds !== undefined && result.spanKinds.rules.length > 0) {
+    const { rules, reason, source } = result.spanKinds;
+    sections.push({
+      title: 'Span kinds',
+      badge: rules.length,
+      groups: [{
+        title: 'Span kind rules',
+        aside: SOURCE_LABELS[source],
+        rows: [
+          ['Why', reason],
+          ...rules.map((rule): InfoRow => [Object.entries(rule.match).map(([path, value]) => `${path} = ${value}`).join(', '), rule.kind]),
+        ],
+      }],
+    });
+  }
+
   const { quality } = result;
   if (quality) {
     const roots = Number.isInteger(quality.rootsPerTrace) ? String(quality.rootsPerTrace) : quality.rootsPerTrace.toFixed(1);

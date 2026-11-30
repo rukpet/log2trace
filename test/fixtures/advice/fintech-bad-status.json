@@ -1,0 +1,20 @@
+{
+  "traceIdField": "trace.id",
+  "serviceNameField": "service.name",
+  "spanNameField": "operation",
+  "timestampField": "ts",
+  "spanGroupFields": ["service.name", "operation"],
+  "parentSpanLookupFields": ["caller"],
+  "statusCodeField": "http.status",
+  "spanKindRules": [],
+  "reasons": {
+    "traceIdField": "One id per payment flow.",
+    "serviceNameField": "The microservice that logged the record.",
+    "spanNameField": "The operation that ran.",
+    "timestampField": "ISO 8601 with milliseconds.",
+    "spanGroupFields": "One span per service and operation.",
+    "parentSpanLookupFields": "caller is the calling service.",
+    "statusCodeField": "http.status carries the HTTP result of each call.",
+    "spanKindRules": "No clear rule."
+  }
+}

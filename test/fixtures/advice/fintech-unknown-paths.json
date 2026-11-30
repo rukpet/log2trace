@@ -1,0 +1,18 @@
+{
+  "traceIdField": "trace.identifier",
+  "serviceNameField": "service",
+  "spanNameField": "operation",
+  "timestampField": "timestamp",
+  "spanGroupFields": ["service.name", "operation"],
+  "parentSpanLookupFields": ["parent.service"],
+  "statusCodeField": "error.code",
+  "spanKindRules": [
+    { "field": "span.kind", "value": "server", "kind": "Server" },
+    { "field": "component", "value": "http-server", "kind": "Gateway" }
+  ],
+  "reasons": {
+    "traceIdField": "The trace identifier.",
+    "serviceNameField": "The service.",
+    "timestampField": "The time of the record."
+  }
+}

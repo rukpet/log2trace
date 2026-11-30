@@ -1,0 +1,13 @@
+{
+  "traceIdField": "trace.id",
+  "serviceNameField": "service.name",
+  "spanNameField": "operation",
+  "timestampField": "payload.message",
+  "spanGroupFields": ["service.name", "operation"],
+  "parentSpanLookupFields": ["caller"],
+  "statusCodeField": "code",
+  "spanKindRules": [],
+  "reasons": {
+    "timestampField": "payload.message describes when each step happened."
+  }
+}

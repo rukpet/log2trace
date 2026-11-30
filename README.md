@@ -78,7 +78,7 @@ Add `auto-mapping` and the element works out the fields from the log contents (n
 * Attributes you set always win; the missing fields are inferred around them. A complete mapping is used as it is, with no inference.
 * The mapping is inferred once per dataset. Reloads through filters or `fetchCallback` reuse it until a mapping attribute or `auto-mapping` changes; loading other data (`data-url`, `loadTraceData`, `loadAndTransform`, `logData`) infers again.
 * A **Mapping** button appears in the toolbar when a field was inferred. It opens a view-only panel with the field, its confidence and the reason for each choice, the runners-up and any warnings, plus **Copy as attributes** to pin the mapping in your markup. The button carries a marker when there are warnings or a low-confidence choice.
-* `mapping-applied` fires after inference with `detail: { config, choices, warnings, source }` (`source` is `"heuristic"`); the `mapping` property returns the same result, or `null` when nothing was inferred.
+* `mapping-applied` fires after inference with `detail: { config, choices, warnings, source }` (`source` is `"heuristic"`, or `"model"` after a language model refined it, see below); the `mapping` property returns the same result, or `null` when nothing was inferred.
 
 Without `auto-mapping`, logs that have no (complete) mapping are not guessed at. Instead of a confusing error the status shows a message such as:
 
@@ -90,6 +90,46 @@ span-group-fields="service.name,operation"
 ```
 
 The attributes are the ones inference would use, ready to copy.
+
+#### Refining the mapping with a language model (optional)
+
+The heuristic mapping needs no network and no model. If you want a second opinion, for instance to choose between fields whose names tell more than their values, to explain the choices, or to turn the values of a categorical field into span kinds, add `mapping-advisor` next to `auto-mapping`:
+
+```html
+<!-- the model built into Chrome: nothing leaves the device -->
+<trace-visualizer data-url="./logs.json" auto-mapping mapping-advisor="chrome"></trace-visualizer>
+
+<!-- any endpoint of yours -->
+<trace-visualizer data-url="./logs.json" auto-mapping mapping-advisor="/api/mapping-advice"></trace-visualizer>
+```
+
+> **Privacy: `mapping-advisor="<url>"` sends data from your logs to that URL.** The request holds the field paths, their types, fill rates and distinct counts, the **real values of short categorical fields** (up to 30 distinct short values, such as `component` or `severity`), masked examples of all other fields (`pay-trc-901` becomes `aaa-aaa-999`), and the heuristic draft. It never holds free text (`payload.message`), long or unique values, or whole records. Use `chrome` or leave the attribute out if even that is too much.
+
+* `mapping-advisor` counts only together with `auto-mapping`. The value `chrome` uses the Prompt API (`LanguageModel`) of a recent desktop Chrome; any other value is a URL.
+* The trace from the heuristic is shown first. When the answer arrives, it is checked and, if it changes the mapping, the trace is rebuilt, the panel shows the source `model`, and `mapping-applied` fires again with `source: "model"`. The advisor is asked once per inferred mapping, not on reloads through filters. A newer load, or a change of a mapping attribute or of `mapping-advisor`, drops an answer that is still on its way.
+* The answer is never trusted as it stands. A suggested field must exist in the logs, the time field must parse in at least 95% of the sampled records, the status field must not mark more than half of the spans as errors, and the trace built with it must be no worse than the heuristic's (no more spans without a parent per trace, and no fewer spans that have a parent). A suggestion that fails keeps the heuristic's choice and adds a warning such as `Model suggested 'http.status' for status-code-field, rejected because ...`. Fields you set yourself are never changed. If the advisor fails or times out, the heuristic mapping stays and the panel and the button marker show a warning.
+* Span kinds come only from the model: it turns values of one categorical field into `<span-kind-rule>`s, and each rule must name a value that occurs in the logs. **Copy as attributes** then includes them as `<span-kind-rule>` elements.
+
+**The URL contract.** The library does not care what the endpoint is:
+
+* request: `POST`, `Content-Type: application/json`, body `{ "prompt": string, "schema": object, "profile": object }`. `prompt` is ready-made text, `schema` is the JSON Schema of the answer (every field role is an `enum` of the real paths), and `profile` is the same data in structured form, for endpoints that build their own prompt;
+* response: status `200` and a JSON object that matches `schema`. Any other status, or a body that is not JSON, is an error and the heuristic stays.
+
+`demo/server.js` has an example endpoint, `POST /api/mapping-advice`, that passes the prompt to `claude -p` (no tools, the prompt on standard input). It answers `501` when `claude` is not on the server's PATH and `502` when the command fails.
+
+The same is available without the element, in `log2trace-ui/core`:
+
+```ts
+import { inferWithAdvisor, urlAdvisor, chromeAdvisor } from 'log2trace-ui/core';
+
+const result = await inferWithAdvisor(logs, urlAdvisor('/api/mapping-advice'), { fixed: { traceIdField: 'trace.id' } });
+result.config;   // TransformConfig, ready for transformLogs
+result.choices;  // per field: path, reason, source ('fixed' | 'heuristic' | 'model')
+result.warnings; // includes what the model suggested and why it was rejected
+result.sent;     // exactly what was passed to the advisor
+```
+
+An advisor is any `({ prompt, schema, profile }) => Promise<unknown>`; it may resolve to an object or to text with a JSON object in it (plain, in a code fence or between sentences). `inferWithAdvisor` never throws for a failing, slow or confused advisor: it returns the heuristic result with a warning.
 
 ---
 
