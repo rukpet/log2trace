@@ -146,7 +146,7 @@ test('a required external filter without a value empties the data and fetches no
   assert.equal(r.controller.model.requiredUnfilled(), true);
 });
 
-test('a failed fetch leaves no data and no spinner', async () => {
+test('a failed fetch leaves no data and no spinner, and reports the error', async () => {
   const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] });
   r.callback = async () => {
     throw new Error('boom');
@@ -156,6 +156,26 @@ test('a failed fetch leaves no data and no spinner', async () => {
   await settle();
   assert.equal(r.store.state.data.index.size, 0);
   assert.equal(r.controller.fetching, false);
+  assert.equal(r.store.state.data.phase, 'error');
+  assert.equal(r.store.state.data.error, 'boom');
+});
+
+test('a later successful fetch clears the error', async () => {
+  const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] });
+  const answer = r.callback;
+  r.callback = async () => {
+    throw new Error('boom');
+  };
+  r.controller.configure();
+  user(r, 'q', 'external', 'x');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'error');
+
+  r.callback = answer;
+  user(r, 'q', 'external', 'y');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'ready');
+  assert.equal(r.store.state.data.error, undefined);
 });
 
 test('the answer of a superseded fetch is dropped', async () => {

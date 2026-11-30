@@ -137,8 +137,12 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
         fetchImpl: this.host.fetchImpl,
       });
       if (payload !== null && token === this.fetchToken) this.host.store.setData(payloadToIndex(payload, config));
-    } catch {
-      if (token === this.fetchToken) this.host.store.setData(emptyIndex());
+    } catch (error) {
+      if (token === this.fetchToken) {
+        // Same as a failed `data-url` load: the status message shows the error, not "No trace data loaded".
+        this.host.store.setData(emptyIndex());
+        this.host.store.setPhase('error', error instanceof Error ? error.message : 'Failed to load trace data');
+      }
     } finally {
       if (token === this.fetchToken) {
         this.isFetching = false;
