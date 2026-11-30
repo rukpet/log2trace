@@ -167,7 +167,14 @@ export class TraceVisualizerElement extends HTMLElement {
   private readonly mappingState = new MappingState(
     (result, change) => this.mappingChanged(result, change),
     // a model's answer that changes the mapping shows the same logs again with it
-    { config: () => this.config, refined: (logs, config) => this.accept(indexLogs(logs, config)) },
+    {
+      config: () => this.config,
+      refined: (logs, config) => this.accept(indexLogs(logs, config)),
+      // every answer is reported, also one that kept the mapping or could not be used
+      advised: (result, { changed, error }) => {
+        this.emit('mapping-advised', { changed, source: mappingSource(result), config: result.config, choices: result.choices, warnings: result.warnings, ...(error !== undefined ? { error } : {}) });
+      },
+    },
   );
   /** Whether the detail panel shows the mapping rather than the selected span. */
   private showingMapping = false;

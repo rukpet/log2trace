@@ -434,6 +434,9 @@ test.describe('Automatic mapping', () => {
       const seen: unknown[] = [];
       (window as unknown as { __applied: unknown[] }).__applied = seen;
       document.addEventListener('mapping-applied', (event) => seen.push((event as CustomEvent).detail));
+      const advised: unknown[] = [];
+      (window as unknown as { __advised: unknown[] }).__advised = advised;
+      document.addEventListener('mapping-advised', (event) => advised.push((event as CustomEvent).detail));
       const el = document.createElement('trace-visualizer');
       el.id = 'viz';
       el.setAttribute('height', '520');
@@ -447,6 +450,8 @@ test.describe('Automatic mapping', () => {
 
   const applied = (page: import('@playwright/test').Page): Promise<Array<{ source: string; config: { spanKindRules?: unknown[] }; warnings: string[] }>> =>
     page.evaluate(() => (window as unknown as { __applied: never[] }).__applied);
+  const advised = (page: import('@playwright/test').Page): Promise<Array<{ changed: boolean; source: string; error?: string }>> =>
+    page.evaluate(() => (window as unknown as { __advised: never[] }).__advised);
 
   test('mapping-advisor re-applies the mapping with source model and emits mapping-applied a second time', async ({ page, harness }) => {
     await harness.openBlank();
@@ -460,6 +465,9 @@ test.describe('Automatic mapping', () => {
     expect(second.source).toBe('model');
     expect(second.config.spanKindRules).toHaveLength(7);
     await expectSpans(viz, 21);
+    // mapping-advised reports the answer once
+    expect(await advised(page)).toEqual([expect.objectContaining({ changed: true, source: 'model' })]);
+    expect((await advised(page))[0].error).toBeUndefined();
 
     const mapping = await viz.evaluate((el) => (el as HTMLElement & { mapping: { choices: { traceIdField: { source: string } } } }).mapping);
     expect(mapping.choices.traceIdField.source).toBe('model');
@@ -506,5 +514,9 @@ test.describe('Automatic mapping', () => {
     await expect(panel).toContainText('inferred');
     await expect(panel).not.toContainText('suggested by a model');
     expect((await applied(page))).toHaveLength(1);
+    // the failed answer is still reported, with why it was not used
+    const [outcome] = await advised(page);
+    expect(outcome).toMatchObject({ changed: false, source: 'heuristic' });
+    expect(outcome.error).toContain('502');
   });
 });

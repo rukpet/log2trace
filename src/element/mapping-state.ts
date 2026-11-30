@@ -98,6 +98,11 @@ export interface MappingRefinement {
   config(): TraceVisualizerConfig;
   /** Show these logs again with a refined mapping: the model's answer changed the config. */
   refined(logs: LogEntry[], config: TransformConfig): void;
+  /**
+   * The model's answer was handled: `result` is the mapping in use now, `changed` whether its config
+   * changed, `error` why the answer could not be used at all (failed, unusable, or not asked).
+   */
+  advised?(result: MappingResult, outcome: { changed: boolean; error?: string }): void;
   /** Replaces {@link advisorFor}; for tests. */
   advisor?(config: TraceVisualizerConfig): Advisor | undefined;
 }
@@ -205,18 +210,20 @@ export class MappingState {
       const wanted = generation === this.generation && this.applied === heuristic
         && now.autoMapping === true && now.mappingAdvisor === spec && JSON.stringify(setTransformFields(now)) === asked;
       if (!wanted) return;
-      this.settle({ config: merged.config, choices: merged.choices, quality: merged.quality, warnings: merged.warnings, ...(merged.spanKinds ? { spanKinds: merged.spanKinds } : {}) });
+      const changed = this.settle({ config: merged.config, choices: merged.choices, quality: merged.quality, warnings: merged.warnings, ...(merged.spanKinds ? { spanKinds: merged.spanKinds } : {}) });
+      if (this.applied !== null) refinement.advised?.(this.applied, { changed, ...(merged.advisorError !== undefined ? { error: merged.advisorError } : {}) });
     });
   }
 
-  /** Take the advisor's merged mapping as the applied one. */
-  private settle(result: MappingResult): void {
+  /** Take the advisor's merged mapping as the applied one; whether the config changed. */
+  private settle(result: MappingResult): boolean {
     const before = this.applied;
-    if (before === null || result.config === null) return;
+    if (before === null || result.config === null) return false;
     const configChanged = JSON.stringify(result.config) !== JSON.stringify(before.config);
-    if (!configChanged && JSON.stringify([result.choices, result.warnings, result.spanKinds]) === JSON.stringify([before.choices, before.warnings, before.spanKinds])) return;
+    if (!configChanged && JSON.stringify([result.choices, result.warnings, result.spanKinds]) === JSON.stringify([before.choices, before.warnings, before.spanKinds])) return false;
     this.applied = result;
     this.onChange?.(result, configChanged ? 'applied' : 'updated');
     if (configChanged) this.refinement?.refined(this.latest, result.config);
+    return configChanged;
   }
 }
