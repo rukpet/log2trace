@@ -121,6 +121,12 @@ export type Advisor = (request: AdvisorRequest) => Promise<unknown>;
 export interface AdvisedMapping extends MappingResult {
   /** Exactly what was passed to the advisor (when there was nothing to ask about, the request that would have been built). */
   readonly sent: AdvisorRequest;
+  /**
+   * Set when the model's advice was not used at all (it was not asked, failed, or answered something
+   * unusable): why, in one sentence. The mapping is then the heuristic one. Absent when the answer was
+   * checked, whether or not it changed anything.
+   */
+  readonly advisorError?: string;
 }
 
 /** Options of {@link inferWithAdvisor}. */
@@ -925,7 +931,7 @@ export async function inferWithAdvisor(
   const heuristic = options.heuristic ?? inferTransformConfig(logs, { fixed, sampleSize });
   const data = profileData(logs, sampleSize);
   const request = buildAdvisorRequest(data, heuristic, fixed.spanKindRules !== undefined);
-  const kept = (warning: string): AdvisedMapping => ({ ...heuristic, warnings: [...heuristic.warnings, warning], sent: request });
+  const kept = (warning: string): AdvisedMapping => ({ ...heuristic, warnings: [...heuristic.warnings, warning], sent: request, advisorError: warning });
 
   if (data.profile.fields.length === 0) return kept('The model was not asked: the logs have no fields.');
 

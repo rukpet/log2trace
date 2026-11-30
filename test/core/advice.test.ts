@@ -350,8 +350,12 @@ test('text without JSON, a bad shape, and an advisor that fails or hangs all kee
     assert.ok(MAPPING_ROLES.every((role) => result.choices[role].source === 'heuristic'), name);
     assert.equal(result.warnings.length, heuristic.warnings.length + 1, name);
     assert.match(result.warnings[result.warnings.length - 1], expected, name);
+    assert.match(result.advisorError ?? '', expected, name);
     assert.ok(result.sent.prompt.length > 0, name);
   }
+  // a usable answer, even one that changes nothing, is not an advisor error
+  const confirmed = await inferWithAdvisor(fintech, () => Promise.resolve({}));
+  assert.equal(confirmed.advisorError, undefined);
 });
 
 test('an answer with an object of the wrong kind of values is rejected role by role', async () => {

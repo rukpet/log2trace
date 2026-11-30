@@ -844,7 +844,9 @@
     applyInference(logs, result);
     mapState.modelRules = result.spanKinds ? result.spanKinds.rules : null;
     const fromModel = Object.values(result.choices).some((choice) => choice.source === 'model') || mapState.modelRules !== null;
-    status.textContent = fromModel ? 'Applied what the model suggested.' : 'The model changed nothing.';
+    status.textContent = result.advisorError !== undefined
+      ? 'The model could not be used; see the warning below.'
+      : fromModel ? 'Applied what the model suggested.' : 'The model changed nothing.';
 
     const kinds = $('pg-ai-kinds');
     kinds.hidden = result.spanKinds === undefined;
