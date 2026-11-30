@@ -77,7 +77,7 @@ Add `auto-mapping` and the element works out the fields from the log contents (n
 
 * Attributes you set always win; the missing fields are inferred around them. A complete mapping is used as it is, with no inference.
 * The mapping is inferred once per dataset. Reloads through filters or `fetchCallback` reuse it until a mapping attribute, `auto-mapping` or `mapping-advisor` changes; loading other data (`data-url`, `loadTraceData`, `loadAndTransform`, `logData`) infers again.
-* A **Mapping** button appears in the toolbar when a field was inferred. It opens a view-only panel with the field, its confidence and the reason for each choice, the runners-up and any warnings, plus **Copy as attributes** to pin the mapping in your markup. The button carries a marker when there are warnings or a low-confidence choice.
+* A **Mapping** button appears in the toolbar when a field was inferred. It opens a view-only panel with the field, who chose it (inferred, suggested by a model, or set explicitly) and why for each role, and any warnings, plus **Copy as attributes** to pin the mapping in your markup. The button carries a marker when there are warnings or a low-confidence choice, which the panel marks "worth checking". The scores and runners-up are in `mapping.choices` (`confidence`, `alternatives`), not in the panel.
 * `mapping-applied` fires after inference with `detail: { config, choices, warnings, source }` (`source` is `"heuristic"`, or `"model"` after a language model refined it, see below); the `mapping` property returns the same result, or `null` when nothing was inferred.
 
 Without `auto-mapping`, logs that have no (complete) mapping are not guessed at. Instead of a confusing error the status shows a message such as:

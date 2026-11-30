@@ -834,7 +834,8 @@ function validate(
 function choiceFrom(old: MappingChoice, accepted: Accepted): MappingChoice {
   const confirmed = sameValue(old.path, accepted.value);
   if (confirmed) {
-    return { ...old, source: 'model', reason: accepted.reason === undefined ? old.reason : `${accepted.reason} (${old.reason})` };
+    // the model's own reason, as it answered; the heuristic's is in the heuristic's result
+    return { ...old, source: 'model', reason: accepted.reason ?? old.reason };
   }
   const demoted: MappingAlternative[] = old.path === null ? [] : [{ path: old.path, confidence: old.confidence, reason: old.reason }];
   return {

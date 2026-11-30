@@ -24,6 +24,9 @@ const ROLE_LABELS: Record<MappingRole, string> = {
 
 const SOURCE_LABELS = { fixed: 'set explicitly', heuristic: 'inferred', model: 'suggested by a model' } as const;
 
+/** An inferred choice below this confidence asks for a second look. */
+export const LOW_CONFIDENCE = 0.6;
+
 function pathText(path: string | string[] | null): string {
   if (path === null) return 'not set';
   return typeof path === 'string' ? path : path.join(', ');
@@ -33,21 +36,20 @@ function percent(share: number): string {
   return `${Math.round(share * 100)}%`;
 }
 
+/**
+ * One role: the field, why, and who chose it. The heuristic's choices show what a model's answer has
+ * (a field and a reason), so the two read alike; its scores and runners-up stay in the data only.
+ */
 function groupOf(role: MappingRole, choice: MappingChoice): InfoGroup {
   const rows: InfoRow[] = [['Field', pathText(choice.path)], ['Why', choice.reason]];
-  if (choice.alternatives.length > 0) {
-    rows.push(['Instead of', choice.alternatives.map((alt) => `${pathText(alt.path)} (${percent(alt.confidence)})`).join('; ')]);
-  }
-  const aside = choice.source === 'fixed' || choice.path === null
-    ? SOURCE_LABELS[choice.source]
-    : `${SOURCE_LABELS[choice.source]}, ${percent(choice.confidence)} sure`;
-  return { title: ROLE_LABELS[role], aside, rows };
+  // the one thing the score still says: a choice worth a second look (the Mapping button marks it too)
+  const unsure = choice.source !== 'fixed' && choice.path !== null && choice.confidence < LOW_CONFIDENCE;
+  return { title: ROLE_LABELS[role], aside: `${SOURCE_LABELS[choice.source]}${unsure ? ', worth checking' : ''}`, rows };
 }
 
 /**
- * Describe an inferred mapping for display: which field was chosen for each role, where the choice
- * came from, how sure the inference is and why, the runners-up, how the mapping performed in a trial
- * run and the warnings.
+ * Describe an inferred mapping for display: which field was chosen for each role, who chose it and
+ * why, how the mapping performed in a trial run and the warnings.
  *
  * The model has a Fields section with one group per role (in the order of {@link MAPPING_ROLES}), a
  * Quality section when there is a trial run, and a Warnings section when there is anything to warn

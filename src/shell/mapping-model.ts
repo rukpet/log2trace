@@ -7,9 +7,9 @@
 
 import type { MappingResult, TransformConfig } from '../core/index.ts';
 import { mappingToAttributes } from '../core/index.ts';
+import { LOW_CONFIDENCE } from '../core/mapping/describe.ts';
 
-/** An inferred choice below this confidence asks for a second look. */
-export const LOW_CONFIDENCE = 0.6;
+export { LOW_CONFIDENCE };
 
 /** Whether at least one field was worked out by inference rather than set by the page. */
 export function wasInferred(result: MappingResult): boolean {

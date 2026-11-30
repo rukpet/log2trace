@@ -436,6 +436,12 @@ test('describeMapping lists the seven fields with their reasons, the quality and
   const trace = fields.groups?.find((group) => group.title === 'Trace id');
   assert.deepEqual(trace?.rows[0], ['Field', 'trace.id']);
   assert.ok(trace?.rows.some(([label, value]) => label === 'Why' && value.length > 0));
+  // like a model's answer: a field and a reason per role, no scores or runners-up
+  assert.equal(trace?.aside, 'inferred');
+  for (const group of fields.groups ?? []) {
+    assert.deepEqual(group.rows.map(([label]) => label), ['Field', 'Why'], group.title);
+    assert.doesNotMatch(group.aside ?? '', /%/, group.title);
+  }
   assert.equal(quality.title, 'Quality');
   assert.deepEqual(quality.rows?.find(([label]) => label === 'Spans'), ['Spans', '21']);
   assert.equal(warnings.title, 'Warnings');

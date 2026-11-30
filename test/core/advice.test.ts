@@ -192,7 +192,7 @@ test('a valid recorded answer is applied: roles from the model, span kinds from 
     assert.deepEqual(result.choices[role].path, heuristic.choices[role].path, role);
   }
   assert.match(result.choices.traceIdField.reason, /^trace\.id holds one id per payment flow/);
-  assert.match(result.choices.traceIdField.reason, /filled in 100% of records/, 'the evidence of the heuristic stays in the reason');
+  assert.doesNotMatch(result.choices.traceIdField.reason, /filled in 100% of records/, 'the reason is the model\'s own, as it answered');
 
   assert.equal(result.config?.spanKindRules?.length, 7);
   assert.deepEqual(result.config?.spanKindRules?.[0], { match: { component: 'http-server' }, kind: 'Server' });
