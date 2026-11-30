@@ -302,6 +302,8 @@ export class TraceVisualizerElement extends HTMLElement {
   set config(config: TraceVisualizerConfig) {
     // Turning auto-mapping off and on again through the property starts over, as the attribute does.
     if ('autoMapping' in config && config.autoMapping !== this.programmatic.autoMapping) this.mappingState.invalidate();
+    // So does a new advisor, as the `mapping-advisor` attribute does: the next load infers and asks it.
+    if ('mappingAdvisor' in config && config.mappingAdvisor !== this.programmatic.mappingAdvisor) this.mappingState.invalidate();
     for (const key of Object.keys(config) as Array<keyof TraceVisualizerConfig>) {
       if (config[key] === undefined) delete this.programmatic[key];
       else (this.programmatic as Record<string, unknown>)[key] = config[key];

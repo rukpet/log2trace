@@ -324,7 +324,9 @@ export function buildAdvisorRequest(data: ProfileData, heuristic: MappingResult,
     const needed = column !== undefined && (mentioned.has(field.path) || namesKind(column));
     const values = needed && withValues < MAX_VALUE_FIELDS ? shareableValues(column) : undefined;
     if (values !== undefined) { withValues++; categorical.set(field.path, values); }
-    const examples = values === undefined ? [...new Set(field.examples.map(maskValue))] : undefined;
+    // Masked examples show the shape of identifiers and codes; text with spaces (a message) is left out
+    // altogether, since even its masked shape follows the words.
+    const examples = values === undefined ? [...new Set(field.examples.filter((e) => !/\s/.test(e.trim())).map(maskValue))] : undefined;
     described.set(field.path, {
       path: field.path,
       type: field.type,
@@ -674,6 +676,8 @@ function validate(
     if (!problem && role === 'timestampField' && typeof value === 'string') {
       const share = timeParseShare(logs, value, options.sampleSize);
       if (share < MIN_TIME_PARSE) problem = `'${value}' parses as a time in only ${percent(share)} of the records (at least ${percent(MIN_TIME_PARSE)} are needed)`;
+      // Epoch seconds parse, but the transform reads them as milliseconds, so the times would show as 1970.
+      else if (data.columns.get(value)?.profile.timeFormat === 'epoch-s') problem = `'${value}' holds epoch seconds, which the transform reads as milliseconds`;
     }
     if (problem) {
       notes.push(note(role, value, problem, kept));

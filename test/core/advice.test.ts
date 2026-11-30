@@ -69,7 +69,8 @@ test('the request has no free text and no high-cardinality values, and has the s
   for (const value of [...messages, ...messageIds]) assert.ok(!sent.includes(JSON.stringify(value).slice(1, -1)), `sent: ${value.slice(0, 60)}`);
 
   const messageField = request.profile.fields.find((f) => f.path === 'text.Message');
-  assert.ok(messageField && messageField.values === undefined && (messageField.examples?.length ?? 0) > 0);
+  // free text is described by its statistics only: no values, and no examples, not even masked ones
+  assert.ok(messageField && messageField.values === undefined && messageField.examples === undefined);
   // short categorical values of the fields the draft weighs are there, unmasked (the parent lookup here)
   const initiating = request.profile.fields.find((f) => f.path === 'text.InitiatingApplication');
   assert.ok((initiating?.values?.length ?? 0) > 0);

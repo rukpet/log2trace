@@ -125,6 +125,8 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
     const token = ++this.fetchToken;
     if (this.model.requiredUnfilled()) {
       this.host.store.setData(emptyIndex());
+      // Nothing on screen comes from the inferred mapping now; this also drops a model answer still on its way.
+      this.host.mapping?.clear();
       this.host.statusChanged();
       return;
     }
