@@ -97,6 +97,7 @@
               <select class="ctrl-select" id="pg-source">
                 <option value="ai" selected>AI Hybrid RAG (43 spans, 9 services)</option>
                 <option value="fintech">Fintech Logs (61 raw logs &rarr; 21 spans)</option>
+                <option value="legacy-logs">Legacy Logs (432 raw logs &rarr; 94 spans)</option>
                 <option value="edge">Edge Session Auth (14 spans, 4 services)</option>
                 <option value="incident">Warehouse Retry Storm (19 spans, errors)</option>
                 <option value="worker-pool">Worker Pool (138 spans, 8 slots)</option>
@@ -112,7 +113,7 @@
                 <input type="checkbox" id="pg-tf-auto" aria-describedby="pg-tf-auto-note">
                 <span>Infer the log mapping (<code>auto-mapping</code>)</span>
               </label>
-              <p id="pg-tf-auto-note" hidden style="margin:0;font-size:0.74rem;color:var(--g-text-muted)">Applies to log data; this source is already traces.</p>
+              <p id="pg-tf-auto-note" hidden style="margin:0;font-size:0.74rem;color:var(--g-text-muted)">Not available for this source: it is already an OpenTelemetry trace, with span ids and parent links, so there is nothing to map. Auto mapping turns plain JSON logs into traces by working out which fields hold the trace id, span name, service and time. To try it, pick Fintech Logs, Legacy Logs, Synthetic Scale in Flat Logs mode, or Custom JSON with an array of log records.</p>
               <div id="pg-tf-advisor-wrap" class="pg-field" hidden>
                 <label for="pg-tf-advisor">mapping-advisor</label>
                 <select class="ctrl-select" id="pg-tf-advisor" aria-describedby="pg-tf-advisor-help">
@@ -180,7 +181,7 @@
               <div id="pg-custom-msg" style="font-size:0.75rem;color:var(--g-text-muted)"></div>
             </div>
 
-            <!-- Log transform field mapping editor (shown for fintech-logs.json & custom log arrays) -->
+            <!-- Log transform field mapping editor (shown for fintech-logs.json, logs.json & custom log arrays) -->
             <div id="pg-transform-panel" class="pg-subpanel" hidden style="padding-top:0.4rem;border-top:1px solid var(--g-border-subtle)">
               <div style="font-size:0.74rem;font-weight:700;color:var(--g-text-muted);text-transform:uppercase;letter-spacing:0.05em">Log Field Mapping</div>
               <datalist id="pg-log-fields-list"></datalist>
@@ -522,6 +523,33 @@
 
   const $ = (id) => document.getElementById(id);
   const viz = $('viz-playground');
+
+  /** Mapping for demo/logs.json (432 legacy records, fields nested under `metadata.*` and `text.*`), as the library infers it. */
+  const LEGACY_LOG_CONFIG = {
+    traceIdField: 'text.BTMID',
+    spanGroupFields: ['text.Application', 'text.Action'],
+    spanNameField: 'text.Action',
+    serviceNameField: 'text.Application',
+    timestampField: 'text.CreateDate',
+    statusCodeField: 'text.Code',
+    parentSpanLookupFields: ['text.InitiatingApplication'],
+  };
+
+  /** Static log files: where to load them (and show in the generated code) and the manual mapping that pre-fills the panel. */
+  const LOG_SOURCES = {
+    fintech: { url: './data/fintech-logs.json', load: loadFintechLogs, config: FINTECH_LOG_CONFIG },
+    'legacy-logs': {
+      url: './logs.json',
+      load: async () => {
+        const res = await fetch('./logs.json');
+        if (!res.ok) throw new Error(`HTTP ${res.status} loading ./logs.json`);
+        return res.json();
+      },
+      config: LEGACY_LOG_CONFIG,
+    },
+  };
+  const logSource = (source) => (Object.hasOwn(LOG_SOURCES, source) ? LOG_SOURCES[source] : null);
+
   const evConsole = createEventConsole($('pg-events-wrap'), viz, { maxEntries: 120 });
   /** View a preset wants active the next time the tabs are rebuilt (null: keep the current one). */
   let pendingActiveView = null;
@@ -571,6 +599,20 @@
     }
   }
 
+  /** Why the Auto Mapping checkbox is disabled for the current (trace) source, and what to pick instead. */
+  function autoUnavailableNote() {
+    const source = $('pg-source').value;
+    if (source === 'custom' && customPayloadKind === null) {
+      return 'Load an array of JSON log records to use auto mapping; an OTLP trace payload is already traces.';
+    }
+    const why = 'Not available for this source: it is already an OpenTelemetry trace, with span ids and parent links, so there is nothing to map. '
+      + 'Auto mapping turns plain JSON logs into traces by working out which fields hold the trace id, span name, service and time. ';
+    if (source === 'synthetic') {
+      return `${why}To try it, switch Shape to Flat Logs → Transform, or pick Fintech Logs, Legacy Logs, or Custom JSON with an array of log records.`;
+    }
+    return `${why}To try it, pick Fintech Logs, Legacy Logs, Synthetic Scale in Flat Logs mode, or Custom JSON with an array of log records.`;
+  }
+
   /**
    * Bring the Auto Mapping section, the Log Field Mapping panel and the element in line with the controls.
    * The section applies to log data only; with auto-mapping on, the field inputs stay visible but are disabled.
@@ -580,6 +622,7 @@
     const on = isAutoMapping();
     $('pg-tf-auto').disabled = !isLogData();
     $('pg-tf-auto-note').hidden = isLogData();
+    $('pg-tf-auto-note').textContent = autoUnavailableNote();
     $('pg-tf-advisor-wrap').hidden = !on;
     $('pg-tf-advisor-url').hidden = $('pg-tf-advisor').value !== 'url';
     for (const el of $('pg-transform-panel').querySelectorAll('input, select, button')) el.disabled = on;
@@ -645,7 +688,7 @@
   /** Whether the current data is plain logs (not yet traces), so `auto-mapping` applies. */
   function isLogData() {
     const source = $('pg-source').value;
-    return source === 'fintech'
+    return logSource(source) !== null
       || (source === 'synthetic' && $('pg-syn-mode').value === 'flat')
       || (source === 'custom' && customPayloadKind === 'logs');
   }
@@ -815,7 +858,7 @@
 
   function renderGeneratedCode(enabledViews, activeFilters) {
     const source = $('pg-source').value;
-    const isLogTransform = source === 'fintech' || (source === 'custom' && customPayloadKind === 'logs');
+    const isLogTransform = logSource(source) !== null || (source === 'custom' && customPayloadKind === 'logs');
     const auto = isAutoMapping();
     const advisor = readAdvisor();
     // with auto-mapping the element infers the whole mapping: no field attributes, no span-kind rules
@@ -827,7 +870,7 @@
       ai: './data/ai-search-trace.json',
       incident: './data/incident-cascade.json',
       'worker-pool': './data/worker-pool-trace.json',
-      fintech: './data/fintech-logs.json',
+      ...Object.fromEntries(Object.entries(LOG_SOURCES).map(([key, s]) => [key, s.url])),
     };
 
     const hostAttrs = [];
@@ -906,7 +949,7 @@
         jsOut = `import 'log2trace-ui';\nimport { generateTrace } from './perf-gen.js';\n\nconst viz = document.querySelector('#trace-viz');\nconst { traceData } = generateTrace({ n: ${n}, seed: ${seed}, ev: ${$('pg-syn-ev').value}, ns: ${$('pg-syn-ns').checked ? 1 : 0} });\nviz.traceData = traceData;`;
       }
     } else if (isLogTransform) {
-      const logUrl = source === 'custom' ? './my-logs.json' : './data/fintech-logs.json';
+      const logUrl = source === 'custom' ? './my-logs.json' : LOG_SOURCES[source].url;
       const logData = auto
         ? 'viz.logData = { logs };'
         : `viz.logData = {\n  logs,\n  config: ${JSON.stringify(cfg, null, 2).replace(/\n/g, '\n  ')},\n};`;
@@ -932,27 +975,29 @@
     $('pg-custom-panel').hidden = source !== 'custom';
     $('pg-preset-rules-wrap').hidden = source !== 'fintech';
 
-    const showTransform = source === 'fintech' || (source === 'custom' && customPayloadKind === 'logs');
+    const staticLogs = logSource(source);
+    const showTransform = staticLogs !== null || (source === 'custom' && customPayloadKind === 'logs');
     $('pg-transform-panel').hidden = !showTransform;
     syncAutoMappingControls();
 
-    if (source === 'fintech' && switchedSource) {
-      $('pg-tf-trace').value = FINTECH_LOG_CONFIG.traceIdField;
-      $('pg-tf-name').value = FINTECH_LOG_CONFIG.spanNameField;
-      $('pg-tf-svc').value = FINTECH_LOG_CONFIG.serviceNameField;
-      $('pg-tf-ts').value = FINTECH_LOG_CONFIG.timestampField;
-      $('pg-tf-group').value = FINTECH_LOG_CONFIG.spanGroupFields.join(',');
-      $('pg-tf-parent').value = FINTECH_LOG_CONFIG.parentSpanLookupFields.join(',');
-      $('pg-tf-status').value = FINTECH_LOG_CONFIG.statusCodeField;
+    if (staticLogs && switchedSource) {
+      const preset = staticLogs.config;
+      $('pg-tf-trace').value = preset.traceIdField;
+      $('pg-tf-name').value = preset.spanNameField;
+      $('pg-tf-svc').value = preset.serviceNameField;
+      $('pg-tf-ts').value = preset.timestampField;
+      $('pg-tf-group').value = preset.spanGroupFields.join(',');
+      $('pg-tf-parent').value = preset.parentSpanLookupFields.join(',');
+      $('pg-tf-status').value = preset.statusCodeField;
       $('pg-tf-end').value = '';
       $('pg-tf-defkind').value = '';
-      $('pg-tf-rules').checked = true;
+      $('pg-tf-rules').checked = Boolean(preset.spanKindRules);
     }
 
     syncShellAndCarriers();
 
-    if (source === 'fintech') {
-      const logs = await loadFintechLogs();
+    if (staticLogs) {
+      const logs = await staticLogs.load();
       populateFieldSuggestions(logs);
       const t0 = performance.now();
       viz.logData = { logs, config: isAutoMapping() ? undefined : readTransformConfigFromInputs() };
@@ -1318,7 +1363,7 @@
         if (hash.get('mode') === 'flat' || hash.get('mode') === 'tree') $('pg-syn-mode').value = hash.get('mode');
       } else if (hash.has('source')) {
         const s = hash.get('source');
-        if (['ai', 'fintech', 'edge', 'incident', 'worker-pool', 'synthetic', 'custom'].includes(s)) $('pg-source').value = s;
+        if (['ai', 'fintech', 'legacy-logs', 'edge', 'incident', 'worker-pool', 'synthetic', 'custom'].includes(s)) $('pg-source').value = s;
       }
       if (hash.has('views')) {
         const wanted = new Set(hash.get('views').split(',').map((s) => s.trim()).filter(Boolean));
