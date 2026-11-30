@@ -282,7 +282,7 @@ export function initGuideShell() {
 // ---------------------------------------------------------------------------
 
 export function createEventConsole(container, vizEl, { maxEntries = 80 } = {}) {
-  const activeTypes = new Set(['trace-loaded', 'span-selected', 'filter-changed', 'view-changed', 'api-call']);
+  const activeTypes = new Set(['trace-loaded', 'span-selected', 'filter-changed', 'view-changed', 'mapping-applied', 'api-call']);
   let count = 0;
 
   container.classList.add('event-console');
@@ -294,6 +294,7 @@ export function createEventConsole(container, vizEl, { maxEntries = 80 } = {}) {
         <button type="button" class="ev-chip" data-ev-toggle="span-selected" aria-pressed="true">span-selected</button>
         <button type="button" class="ev-chip" data-ev-toggle="filter-changed" aria-pressed="true">filter-changed</button>
         <button type="button" class="ev-chip" data-ev-toggle="view-changed" aria-pressed="true">view-changed</button>
+        <button type="button" class="ev-chip" data-ev-toggle="mapping-applied" aria-pressed="true">mapping-applied</button>
       </div>
       <div style="display:inline-flex;align-items:center;gap:0.5rem">
         <span data-ev-count style="font-variant-numeric:tabular-nums">0 events</span>
@@ -386,6 +387,13 @@ export function createEventConsole(container, vizEl, { maxEntries = 80 } = {}) {
     });
     el.addEventListener('filter-changed', (e) => push('filter-changed', e.detail));
     el.addEventListener('view-changed', (e) => push('view-changed', e.detail));
+    // auto-mapping: which field was chosen for each role, and by whom (heuristic or model)
+    el.addEventListener('mapping-applied', (e) => {
+      const { choices = {}, warnings = [], source } = e.detail;
+      const fields = {};
+      for (const [role, choice] of Object.entries(choices)) if (choice?.path) fields[role] = choice.path;
+      push('mapping-applied', { source, fields, warnings: warnings.length });
+    });
   }
 
   return {
