@@ -263,6 +263,8 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
           <trace-visualizer id="viz-auto-map" height="520" data-url="./data/fintech-logs.json" auto-mapping></trace-visualizer>
         </div>
 
+        <div id="auto-map-event-console"></div>
+
         <div class="code-panel">
           <div class="code-bar">
             <div class="code-tabs" role="tablist">
@@ -280,8 +282,10 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
       </div>
 
       <script type="module">
+        import { createEventConsole } from './guide.js';
         const viz = document.getElementById('viz-auto-map');
         const readout = document.getElementById('auto-map-readout');
+        createEventConsole(document.getElementById('auto-map-event-console'), viz);
         const buttons = { './data/fintech-logs.json': 'auto-map-fintech', './logs.json': 'auto-map-legacy' };
         viz.addEventListener('mapping-applied', (event) => {
           const { choices } = event.detail;
