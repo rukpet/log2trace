@@ -44,6 +44,18 @@ function idShapeOfValue(value: string): number {
   return 0;
 }
 
+const BASE64_LIKE = /^[A-Za-z0-9_-]{16,64}$/;
+
+/**
+ * Whether a value is an opaque identifier rather than a word with a digit: a uuid, hex, a long number
+ * (all of which `idShape` scores 0.8 or more) or a base64-like token such as `Xk3Tq9LmZp2VbN7rWc4HdA`
+ * (long, digits and both letter cases). `eu-west-1`, `v1.2.3`, `host-01` and `node-3` are not.
+ */
+export function isOpaqueId(value: string): boolean {
+  if (idShapeOfValue(value) >= 0.8) return true;
+  return BASE64_LIKE.test(value) && /\d/.test(value) && /[a-z]/.test(value) && /[A-Z]/.test(value);
+}
+
 /** A few distinct values spread across the set, to judge a field by without reading all of them. */
 function probeValues(values: ReadonlySet<string>, count: number): string[] {
   const all = [...values];

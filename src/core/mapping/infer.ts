@@ -15,18 +15,24 @@
  * 3. Trace and service are chosen together (a trace id is not a property of a service); the span
  *    name is chosen by a trial run through `transformLogs` and `buildSpanIndex`, preferring the
  *    candidate under which spans link into trees (the fewest roots).
+ * 4. One opaque value in all records is the trace id (one transaction, a job, or a build id on
+ *    independent requests: the values cannot tell). When the spans of that one trace look like a flow
+ *    repeated, a field that splits the repetitions into complete trees is offered (see `offerSplit`).
+ *    When that one trace is no tree at all (the records hold no parent links), the split is kept instead.
  *
  * Headless: no DOM, no browser globals.
  */
 
 import type { TransformConfig } from '../config.ts';
 import { assessMapping } from './assess.ts';
-import { lookupCandidatesFor } from './candidates-service.ts';
+import { lookupCandidatesFor, type ServiceCandidate } from './candidates-service.ts';
+import type { TraceCandidate } from './candidates-trace.ts';
 import { chooseTime, chooseTraceAndService } from './choose-identity.ts';
 import { chooseGrouping, chooseLookups, chooseSpanName, chooseStatus } from './choose-spans.ts';
 import { infoOf, type Info } from './columns.ts';
 import { asList, emptyChoices, fixedChoice, infoFor, type Context } from './context.ts';
 import { DEFAULT_SAMPLE_SIZE, profileData } from './profile.ts';
+import { isOneTree, offerSplit } from './repetition.ts';
 import { trialerOf } from './trials.ts';
 import { MAPPING_ROLES, type InferOptions, type MappingResult, type MappingRole } from './types.ts';
 
@@ -105,11 +111,26 @@ export function inferTransformConfig(logs: readonly object[], options: InferOpti
     logs, fixed: options.fixed ?? {}, infos, byPath, subsetsOf, sampled: data.profile.sampled, limit: sampleSize,
     choices: emptyChoices('no field fits'), warnings: [],
   };
-  const { fixed, choices, warnings } = ctx;
 
   const timestampField = chooseTime(ctx);
-  const { trace, service } = chooseTraceAndService(ctx);
+  const { trace, service, wholeFile, split } = chooseTraceAndService(ctx);
   if (!trace || !service || timestampField === undefined) return giveUp(ctx);
+  const before = { choices: { ...ctx.choices }, warnings: ctx.warnings.length };
+  const result = inferFrom(ctx, trace, service, timestampField);
+  if (!wholeFile) return result;
+  // One trace with no tree in it (no parent links) says less than the field that split the records.
+  if (split && result.config && !isOneTree(ctx, result.config)) {
+    Object.assign(ctx.choices, before.choices, { traceIdField: split.traceChoice, serviceNameField: split.serviceChoice });
+    ctx.warnings.length = before.warnings;
+    return inferFrom(ctx, split.trace, split.service, timestampField);
+  }
+  return offerSplit(ctx, result);
+}
+
+/** Everything after trace, service and time: span name, grouping, parent lookups and status, and the trial run. */
+function inferFrom(ctx: Context, trace: TraceCandidate, service: ServiceCandidate, timestampField: string): MappingResult {
+  const { logs, fixed, byPath, subsetsOf, choices, warnings } = ctx;
+  const sampleSize = ctx.limit;
   const traceField = trace.path;
   const serviceField = service.path;
 

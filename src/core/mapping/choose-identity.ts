@@ -7,11 +7,15 @@
 
 import { timeCandidates, timeReason } from './candidates-time.ts';
 import { lookupCandidatesFor, serviceCandidates, serviceReason, type ServiceCandidate } from './candidates-service.ts';
-import { serviceSpread, traceCandidateOf, traceReason, traceShortlist, type TraceCandidate } from './candidates-trace.ts';
+import { constantIdCandidate, hasOpaqueConstant, serviceSpread, traceCandidateOf, traceReason, traceShortlist, TRUSTED_NAME, type TraceCandidate } from './candidates-trace.ts';
 import { emptyChoice, fixedChoice, infoFor, type Context } from './context.ts';
 import { alternativesOf, byRank, confidenceOf, DETERMINED, determinedShare, pct } from './scoring.ts';
+import type { MappingChoice } from './types.ts';
 
 const SHORTLIST = 4;
+
+/** Confidence of a single opaque value as the trace id when nothing speaks against it. */
+const WHOLE_FILE_CONFIDENCE = 0.8;
 
 /** Stage: the timestamp, by how reliably and how finely the values parse. */
 export function chooseTime(ctx: Context): string | undefined {
@@ -48,6 +52,22 @@ export function chooseTime(ctx: Context): string | undefined {
 export interface TraceAndService {
   readonly trace: TraceCandidate | undefined;
   readonly service: ServiceCandidate | undefined;
+  /**
+   * The trace id is one opaque value in all records (one transaction exported, or a job, or a deployment):
+   * the file is shown as one trace, and `inferTransformConfig` checks whether it looks like one flow
+   * repeated, in which case it offers a field that splits the repetitions.
+   */
+  readonly wholeFile: boolean;
+  /**
+   * When an opaque constant replaced the pick that splits the records: that pick and its choices, used
+   * instead if the single trace turns out not to be one tree (the records hold no parent links).
+   */
+  readonly split?: {
+    readonly trace: TraceCandidate;
+    readonly service: ServiceCandidate;
+    readonly traceChoice: MappingChoice;
+    readonly serviceChoice: MappingChoice;
+  };
 }
 
 /**
@@ -133,20 +153,46 @@ export function chooseTraceAndService(ctx: Context): TraceAndService {
     choices.traceIdField = emptyChoice('no field splits the records into traces');
   }
 
-  if (fixed.serviceNameField !== undefined) {
-    choices.serviceNameField = fixedChoice(fixed.serviceNameField);
-  } else if (best) {
-    const rivals = serviceList.filter((s) => s !== best.service && (traceFixed || compatible(best.trace, s)));
-    const confidence = confidenceOf(best.service.score, rivals[0]?.score);
-    choices.serviceNameField = {
-      path: best.service.path,
+  const serviceChoiceOf = (pair: { trace: TraceCandidate; service: ServiceCandidate }): MappingChoice => {
+    if (fixed.serviceNameField !== undefined) return fixedChoice(fixed.serviceNameField);
+    const rivals = serviceList.filter((s) => s !== pair.service && (traceFixed || compatible(pair.trace, s)));
+    const confidence = confidenceOf(pair.service.score, rivals[0]?.score);
+    return {
+      path: pair.service.path,
       confidence,
-      reason: serviceReason(best.service),
-      alternatives: alternativesOf(rivals, best.service.score, confidence, serviceReason),
+      reason: serviceReason(pair.service),
+      alternatives: alternativesOf(rivals, pair.service.score, confidence, serviceReason),
       source: 'heuristic',
     };
-  } else {
-    choices.serviceNameField = emptyChoice('no field looks like a service name');
-  }
-  return { trace, service };
+  };
+  if (fixed.serviceNameField !== undefined) choices.serviceNameField = fixedChoice(fixed.serviceNameField);
+  else choices.serviceNameField = best ? serviceChoiceOf(best) : emptyChoice('no field looks like a service name');
+
+  // A name that says "trace id" is believed. Otherwise one opaque id in all records is the trace id: it is
+  // one transaction, or a batch of runs under one job id, or requests that all carry a build id, and the
+  // values cannot tell these apart. The file is shown as one trace and the split is offered if there is one
+  // (see `offerSplit`). A constant that is only a word or a setting (a site, a region, a version) is not an id.
+  if (!best || traceFixed || best.trace.hint >= TRUSTED_NAME) return { trace, service, wholeFile: false };
+  if (best.trace.groups.keys.length === 1) return { trace, service, wholeFile: hasOpaqueConstant(best.trace.info) };
+  const constant = constantIdCandidate(infos, logs, ctx.limit);
+  const constantService = constant && services.find((s) => compatible(constant, s));
+  if (!constant || !constantService) return { trace, service, wholeFile: false };
+  const pair = { trace: constant, service: constantService };
+  const split = { ...best, traceChoice: choices.traceIdField, serviceChoice: choices.serviceNameField };
+  const earlier = choices.traceIdField;
+  const cap = WHOLE_FILE_CONFIDENCE - 0.1;
+  choices.traceIdField = {
+    path: constant.path,
+    confidence: WHOLE_FILE_CONFIDENCE,
+    reason: traceReason(constant),
+    alternatives: [
+      { path: best.trace.path, confidence: Math.min(earlier.confidence, cap), reason: traceReason(best.trace) },
+      ...earlier.alternatives
+        .filter((a) => a.path !== constant.path)
+        .map((a) => ({ ...a, confidence: Math.min(a.confidence, cap) })),
+    ].slice(0, 3),
+    source: 'heuristic',
+  };
+  choices.serviceNameField = serviceChoiceOf(pair);
+  return { ...pair, wholeFile: true, split };
 }

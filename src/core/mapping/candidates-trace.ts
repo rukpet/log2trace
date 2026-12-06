@@ -7,7 +7,7 @@
 
 import { getField } from '../transform.ts';
 import { groupByField, pickTraces, type Groups } from './assess.ts';
-import type { Info } from './columns.ts';
+import { isOpaqueId, type Info } from './columns.ts';
 import { hintOf } from './hints.ts';
 import { byRank, clamp, pct, plural, type Ranked } from './scoring.ts';
 
@@ -25,6 +25,9 @@ function traceEligible(info: Info): boolean {
   if ((p.type !== 'string' && p.type !== 'integer') || p.fillRate < 0.9) return false;
   return !(p.timeShare >= 0.5 || info.levelLike || info.ipLike || info.freeText);
 }
+
+/** A trace id with this name hint or more is believed without a trial run (`trace_id`, `correlationId`). */
+export const TRUSTED_NAME = 0.85;
 
 /** A different value in (nearly) every record: an event id, not a trace id. */
 const UNIQUE = 0.95;
@@ -87,9 +90,40 @@ export function traceCandidateOf(info: Info, logs: readonly object[], limit: num
   const groups = groupByField(logs, info.path);
   const hint = hintOf(info.tokens, 'trace');
   // A single value is a believable "one trace per file" only when the name says it is a trace id.
-  const grouping = groups.keys.length === 1 && hint >= 0.85 ? 0.9 : groupSizeScore(groups, logs.length);
+  const grouping = groups.keys.length === 1 && hint >= TRUSTED_NAME ? 0.9 : groupSizeScore(groups, logs.length);
   const base = 0.3 * grouping + 0.3 * info.idShape + 0.3 * hint;
   return { path: info.path, score: base, hint, order: info.order, info, groups, picked: pickTraces(groups, limit), base };
+}
+
+/** One value in all records, and it is an opaque identifier (see `isOpaqueId`). */
+export function hasOpaqueConstant(info: Info): boolean {
+  return info.p.distinct === 1 && isOpaqueId([...info.col.values][0] ?? '');
+}
+
+/**
+ * The field that is the trace id if the whole file is one trace: one value in all records that is an opaque
+ * identifier (`isOpaqueId`: a uuid, hex, a long number, a base64-like token). A constant that is only a
+ * word with a digit (a region, a version, a host) is not taken: it is far more likely a setting than the
+ * id of a transaction or a job.
+ */
+export function constantIdCandidate(infos: readonly Info[], logs: readonly object[], limit: number): TraceCandidate | undefined {
+  const ranked = infos
+    .filter((info) => traceEligible(info) && hasOpaqueConstant(info))
+    .map((info) => {
+      const hint = hintOf(info.tokens, 'trace');
+      return { path: info.path, score: 0.4 * info.idShape + 0.3 * hint, hint, order: info.order, info };
+    })
+    .sort(byRank);
+  for (const { info } of ranked.slice(0, 3)) {
+    const candidate = traceCandidateOf(info, logs, limit);
+    // The profile sample saw one value; every record has to agree.
+    // Trials then run on the first `limit` records, whole and in file order: thinning one trace evenly
+    // would cut its spans apart and mislead the span-name trial.
+    if (candidate.groups.keys.length === 1) {
+      return { ...candidate, picked: Array.from({ length: Math.min(limit, logs.length) }, (_, i) => i) };
+    }
+  }
+  return undefined;
 }
 
 /** Average number of distinct services per trace over the picked records, 0..1 (1 = three or more). */
