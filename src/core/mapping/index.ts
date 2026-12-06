@@ -22,14 +22,15 @@
  * @module log2trace-ui/mapping
  */
 
-export { inferTransformConfig, MAPPING_ROLES } from './infer.ts';
-export type { MappingRole, MappingSource, MappingAlternative, MappingChoice, MappingResult, InferOptions } from './infer.ts';
+export { inferTransformConfig } from './infer.ts';
+export { MAPPING_ROLES } from './types.ts';
+export type { MappingRole, MappingSource, MappingAlternative, MappingChoice, MappingResult, InferOptions } from './types.ts';
 export { profileLogs } from './profile.ts';
 export type { LogProfile, FieldProfile, FieldType, SubsetRelation, TimeFormat, TimeResolution } from './profile.ts';
 export { assessMapping } from './assess.ts';
 export type { MappingQuality, MappingAssessment } from './assess.ts';
 export { describeMapping, mappingToAttributes } from './describe.ts';
 export { inferWithAdvisor } from './advice.ts';
-export type { Advisor, AdvisorSignal, AdvisedMapping, AdvisorRequest, AdvisorProfile, AdvisorField, AdvisorDraftRole, AdvisorKindSuggestion, AdvisorOptions } from './advice.ts';
+export type { Advisor, AdvisorSignal, AdvisedMapping, AdvisorRequest, AdvisorProfile, AdvisorField, AdvisorDraftRole, AdvisorKindSuggestion, AdvisorOptions } from './advisor-types.ts';
 export { urlAdvisor, chromeAdvisor } from './advisors.ts';
 export type { UrlAdvisorOptions, AdvisorFetch, AdvisorResponse } from './advisors.ts';

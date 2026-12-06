@@ -10,7 +10,7 @@
 
 import type { TransformConfig } from '../config.ts';
 import type { InfoGroup, InfoModel, InfoRow, InfoSection } from '../describe.ts';
-import { MAPPING_ROLES, type MappingChoice, type MappingResult, type MappingRole } from './infer.ts';
+import { MAPPING_ROLES, type MappingChoice, type MappingResult, type MappingRole } from './types.ts';
 
 const ROLE_LABELS: Record<MappingRole, string> = {
   traceIdField: 'Trace id',

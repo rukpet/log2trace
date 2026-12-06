@@ -8,7 +8,7 @@
  * Headless: no DOM, no browser globals at import time.
  */
 
-import type { Advisor, AdvisorRequest, AdvisorSignal } from './advice.ts';
+import type { Advisor, AdvisorRequest, AdvisorSignal } from './advisor-types.ts';
 
 const CANCELLED = 'the request was cancelled';
 
