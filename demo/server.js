@@ -101,9 +101,45 @@ function adviceAllowed(req) {
   return undefined;
 }
 
+/** Local time as HH:MM:SS, the start of every log line, so a line can be matched to what happened in the browser. */
+function time() {
+  return new Date().toTimeString().slice(0, 8);
+}
+
+function log(message) {
+  console.log(`${time()} ${message}`);
+}
+
+function logError(message) {
+  console.error(`${time()} ${message}`);
+}
+
+/** A line about the advice route; `failure` goes to the error output. Never put the prompt or profile values in it. */
+function adviceLog(message, failure = false) {
+  (failure ? logError : log)(`mapping-advice: ${message}`);
+}
+
+/** `text` cut to `limit` characters, with `…` when it was longer. */
+function truncate(text, limit) {
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+/** How many fields the request's profile lists (`profile.fields`, an array or an object), or `undefined`. */
+function countFields(profile) {
+  const fields = profile?.fields;
+  if (Array.isArray(fields)) return fields.length;
+  return fields !== null && typeof fields === 'object' ? Object.keys(fields).length : undefined;
+}
+
 function sendText(res, status, text) {
   res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end(text);
+}
+
+/** Answer a request of the advice route with an error text and say why in the terminal. */
+function refuseAdvice(res, status, text) {
+  adviceLog(`refused with ${status}: ${text}`);
+  sendText(res, status, text);
 }
 
 function sendJson(res, status, value) {
@@ -219,7 +255,7 @@ function runClaude(command, prompt, res, schema) {
         return;
       }
       // stderr stays in this terminal: it can hold paths or tokens that must not go back to a page.
-      if (errors.trim() !== '') console.error(`mapping-advice: claude stderr: ${errors.trim().slice(0, 2000)}`);
+      if (errors.trim() !== '') adviceLog(`claude stderr: ${errors.trim().slice(0, 2000)}`, true);
       fail('failed', `claude exited with code ${code}; see the demo server's terminal for details`);
     }));
     child.stdin.on('error', () => {}); // claude may exit before it has read everything
@@ -280,11 +316,11 @@ function structuredOutput(output) {
 async function handleMappingAdvice(req, res) {
   const refused = adviceAllowed(req);
   if (refused !== undefined) {
-    sendText(res, refused.includes('application/json') ? 415 : 403, refused);
+    refuseAdvice(res, refused.includes('application/json') ? 415 : 403, refused);
     return;
   }
   if (adviceBusy) {
-    sendText(res, 429, 'Another mapping request is still running; try again when it is done.');
+    refuseAdvice(res, 429, 'Another mapping request is still running; try again when it is done.');
     return;
   }
   adviceBusy = true;
@@ -300,48 +336,60 @@ async function answerMappingAdvice(req, res) {
   try {
     body = await readBody(req, ADVICE_MAX_BODY);
   } catch {
-    sendText(res, 400, 'The request could not be read.');
+    refuseAdvice(res, 400, 'The request could not be read.');
     return;
   }
   if (body === null) {
     res.setHeader('Connection', 'close');
-    sendText(res, 413, `The request is larger than ${ADVICE_MAX_BODY / 1024} KB.`);
+    refuseAdvice(res, 413, `The request is larger than ${ADVICE_MAX_BODY / 1024} KB.`);
     res.on('finish', () => req.destroy());
     return;
   }
   let prompt;
   let schemaValue;
+  let profile;
   try {
-    ({ prompt, schema: schemaValue } = JSON.parse(body) ?? {});
+    ({ prompt, schema: schemaValue, profile } = JSON.parse(body) ?? {});
   } catch {
-    sendText(res, 400, 'The body must be JSON: { prompt, schema, profile }.');
+    refuseAdvice(res, 400, 'The body must be JSON: { prompt, schema, profile }.');
     return;
   }
   if (typeof prompt !== 'string' || prompt.trim() === '') {
-    sendText(res, 400, 'The body must have a prompt (text).');
+    refuseAdvice(res, 400, 'The body must have a prompt (text).');
     return;
   }
   const file = findClaude();
   if (file === null) {
-    sendText(res, 501, 'This demo server answers mapping requests with the claude command line, and `claude` is not on the PATH of the server. Install Claude Code, or give mapping-advisor another URL.');
+    refuseAdvice(res, 501, 'This demo server answers mapping requests with the claude command line, and `claude` is not on the PATH of the server. Install Claude Code, or give mapping-advisor another URL.');
     return;
   }
   const command = claudeCommand(file);
   // The schema of the request makes claude answer in its shape (every role an enum of the real paths).
   const schemaText = schemaValue !== null && typeof schemaValue === 'object' && !Array.isArray(schemaValue) ? JSON.stringify(schemaValue) : '';
   const schema = !command.shell && schemaText !== '' && schemaText.length <= ADVICE_MAX_SCHEMA ? schemaText : undefined;
+  const notEnforced = schemaText === '' ? 'no schema in the request'
+    : schemaText.length > ADVICE_MAX_SCHEMA ? `schema larger than ${ADVICE_MAX_SCHEMA / 1024} KB`
+      : 'claude runs through a shell';
+  const fields = countFields(profile);
+  adviceLog(`request: ${(Buffer.byteLength(body) / 1024).toFixed(1)} KB, prompt ${prompt.length} characters, ${fields === undefined ? 'no profile fields' : `${fields} fields`}, schema ${schema === undefined ? `not enforced (${notEnforced})` : 'enforced'}`);
+  adviceLog(`starting ${command.file}${command.shell ? ' (through a shell)' : ''}`);
   const started = Date.now();
+  const seconds = () => ((Date.now() - started) / 1000).toFixed(1);
   try {
     const output = await runClaude(command, prompt, res, schema);
     const answer = schema === undefined ? extractJsonObject(output) : structuredOutput(output);
     if (answer === undefined) {
-      sendText(res, 502, schema === undefined ? 'claude did not answer with a JSON object.' : 'claude did not return an answer in the shape of the schema.');
+      const text = schema === undefined ? 'claude did not answer with a JSON object.' : 'claude did not return an answer in the shape of the schema.';
+      adviceLog(`failed after ${seconds()} s: ${text} Output of claude (first 500 characters): ${output.slice(0, 500)}`, true);
+      sendText(res, 502, text);
       return;
     }
-    console.log(`mapping-advice: answered in ${((Date.now() - started) / 1000).toFixed(1)} s${schema === undefined ? ' (no schema enforced)' : ''}`);
+    adviceLog(`answered in ${seconds()} s${schema === undefined ? ' (no schema enforced)' : ''}`);
+    adviceLog(`answer: ${truncate(JSON.stringify(answer), 2000)}`);
     sendJson(res, 200, answer);
   } catch (error) {
-    console.log(`mapping-advice: ${error.code ?? 'failed'} after ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    // A closed page is not a failure of the server; the details of a failed claude are on the line above.
+    adviceLog(`${error.code ?? 'failed'} after ${seconds()} s: ${error.message}`, error.code !== 'aborted');
     if (error.code === 'aborted') return; // nobody is listening any more
     sendText(res, error.code === 'missing' ? 501 : 502, error.code === 'missing'
       ? 'claude could not be started on this server.'
@@ -354,6 +402,13 @@ const server = http.createServer((req, res) => {
   const sepIdx = rawUrl.search(/[?#]/);
   const pathname = sepIdx === -1 ? rawUrl : rawUrl.slice(0, sepIdx);
   const suffix = sepIdx === -1 ? '' : rawUrl.slice(sepIdx);
+
+  // one line per request, when its response is done (also covers the advice route)
+  const requestStarted = Date.now();
+  res.on('finish', () => log(`${req.method} ${pathname} ${res.statusCode} ${Date.now() - requestStarted} ms`));
+  res.on('close', () => {
+    if (!res.writableFinished) log(`${req.method} ${pathname} closed by client after ${Date.now() - requestStarted} ms`);
+  });
 
   // before the /api/ paths below, which serve the generated documentation for GET
   if (req.method === 'POST' && pathname === ADVICE_PATH) {
@@ -408,4 +463,8 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 Guide server running at http://localhost:${PORT}`);
   console.log(`📖 Open your browser to explore the interactive guide & playground`);
+  const claude = findClaude();
+  console.log(claude === null
+    ? '⚠️  claude was not found on the PATH: POST /api/mapping-advice will answer 501'
+    : `🤖 claude found on the PATH (${claude}): POST /api/mapping-advice is available${claudeCommand(claude).shell ? ', without schema enforcement (runs through a shell)' : ''}`);
 });
