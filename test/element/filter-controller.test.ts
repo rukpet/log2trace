@@ -10,8 +10,10 @@ import type { TraceData } from '../../src/core/otel/trace.ts';
 import type { FilterModel } from '../../src/core/filter-model.ts';
 import type { TraceVisualizerConfig } from '../../src/element/config.ts';
 import { FilterController, type FilterBarEvents, type FilterBarLike } from '../../src/element/filter-controller.ts';
-import { MappingState } from '../../src/element/mapping-state.ts';
+import { createMappingLoader, type MappingLoader } from '../../src/element/mapping-loader.ts';
+import { MappingState, type MappingApi } from '../../src/element/mapping-state.ts';
 import { demoOtelIndex, readDemoJson } from '../support/demo-data.ts';
+import { MAPPING_API } from '../support/mapping-api.ts';
 
 function filter(partial: Partial<FilterFieldConfig> & Pick<FilterFieldConfig, 'field' | 'type' | 'source'>): FilterFieldConfig {
   return {
@@ -45,7 +47,10 @@ interface Rig {
   callback: FetchCallback | null;
 }
 
-function rig(config: TraceVisualizerConfig, mapping?: MappingState): Rig {
+/** A loader that has the mapping code at once (the element's own would import the chunk, which takes a real wait). */
+const readyLoader = (): MappingLoader => createMappingLoader(() => Promise.resolve(MAPPING_API));
+
+function rig(config: TraceVisualizerConfig, mapping?: MappingState, mappingLoader: MappingLoader = readyLoader()): Rig {
   const store = createTraceStore({ schedule: () => undefined });
   store.setData(demoOtelIndex());
   const payload = readDemoJson('otel-trace.json') as TraceData;
@@ -68,6 +73,7 @@ function rig(config: TraceVisualizerConfig, mapping?: MappingState): Rig {
         r.statusChanges++;
       },
       mapping,
+      mappingLoader,
     },
     (events) => {
       bar = new FakeBar(events);
@@ -246,6 +252,68 @@ test('logs from a fetch without a mapping show the message that names auto-mappi
   assert.equal(r.store.state.data.phase, 'error');
   assert.match(r.store.state.data.error ?? '', /auto-mapping/);
   assert.match(r.store.state.data.error ?? '', /trace-id-field="trace\.id"/);
+});
+
+test('an answer that waits for the mapping code is dropped when another fetch started meanwhile', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const applied: unknown[] = [];
+  const mapping = new MappingState((result) => applied.push(result));
+  let release: (api: MappingApi) => void = () => undefined;
+  const loader = createMappingLoader(() => new Promise<MappingApi>((resolve) => { release = resolve; }));
+  const r = rig({ dataUrl: '/api', autoMapping: true, filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, mapping, loader);
+  r.callback = async () => logs;
+  r.controller.configure();
+  const before = r.store.state.data.index;
+
+  user(r, 'q', 'external', 'a');
+  user(r, 'q', 'external', 'b');
+  await settle();
+  assert.equal(r.store.state.data.index, before, 'nothing is shown while the mapping code loads');
+  assert.equal(r.controller.fetching, true);
+
+  release(MAPPING_API);
+  await settle();
+  assert.equal(r.store.state.data.index.size, 21, 'the newest fetch is shown');
+  assert.equal(applied.length, 1, 'the superseded one inferred nothing');
+  assert.equal(r.controller.fetching, false);
+});
+
+test('a mapping code that cannot be loaded shows an error, and a later fetch tries again', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  let attempts = 0;
+  const loader = createMappingLoader(() => (++attempts === 1 ? Promise.reject(new Error('network down')) : Promise.resolve(MAPPING_API)));
+  const r = rig({ dataUrl: '/api', autoMapping: true, filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, undefined, loader);
+  r.callback = async () => logs;
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'error');
+  assert.match(r.store.state.data.error ?? '', /Could not load the log mapping code: network down/);
+  assert.equal(r.controller.fetching, false);
+
+  user(r, 'q', 'external', 'b');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'ready');
+  assert.equal(r.store.state.data.index.size, 21);
+});
+
+test('answers that need no inference never ask for the mapping code', async () => {
+  let requested = 0;
+  const loader = createMappingLoader(() => { requested++; return Promise.resolve(MAPPING_API); });
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const mapped: TraceVisualizerConfig = { traceIdField: 'trace.id', serviceNameField: 'service.name', spanNameField: 'operation', timestampField: 'ts' };
+  const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, undefined, loader);
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a'); // trace data
+  await settle();
+  r.callback = async () => logs;
+  Object.assign(r, { config: { ...r.config, ...mapped } }); // logs with a complete mapping, auto-mapping off
+  user(r, 'q', 'external', 'b');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'ready');
+  assert.equal(requested, 0);
 });
 
 test('dispose stops the bar', () => {

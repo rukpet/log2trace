@@ -12,7 +12,7 @@
  * import { transformLogs, buildSpanIndex, matchSpans } from 'log2trace-ui/core';
  * ```
  *
- * The package root re-exports all of this, and the mapping entry, next to the `<trace-visualizer>` element.
+ * The package root re-exports all of this, and the types of the mapping entry, next to the `<trace-visualizer>` element.
  *
  * @module log2trace-ui/core
  */

@@ -28,25 +28,44 @@ const sharedOptions = {
 
 const watching = isWatchMode ? [watchPlugin] : [];
 
-// Three bundles, each in a dev and a minified flavour: the element (`log2trace`, registers
-// <trace-visualizer>, brings its styles, and carries the mapping inference for `auto-mapping` as one
-// self-contained file), the headless core (`core`, no DOM and no styles, so it gets no
+// The mapping inference for `auto-mapping` is a file of its own (`log2trace-mapping.js`) that the element
+// imports on demand (`src/element/mapping-loader.ts`), so a page that never uses `auto-mapping` does not
+// download it. The element itself stays one file: `log2trace.min.js` copied alone still works, and only
+// `auto-mapping` needs the mapping file next to it. The plugin turns the element's dynamic import of
+// `mapping-chunk.ts` into an import of that file by a relative path, so loading the element from a CDN
+// as a module works too. The mapping file has its own copy of what it shares with the element (the
+// transform); that is what keeps the element one file.
+const mappingFile = (minify) => (minify ? 'log2trace-mapping.min.js' : 'log2trace-mapping.js');
+const mappingImport = (minify) => ({
+  name: 'mapping-chunk-import',
+  setup(build) {
+    build.onResolve({ filter: /mapping-chunk\.ts$/ }, (args) => (args.kind === 'dynamic-import' ? { path: `./${mappingFile(minify)}`, external: true } : undefined));
+  },
+});
+const elementOptions = (minify) => ({
+  ...sharedOptions,
+  entryPoints: ['src/log2trace.ts'],
+  minify,
+  outfile: minify ? 'dist/log2trace.min.js' : 'dist/log2trace.js',
+  plugins: [mappingImport(minify), ...makeVanillaExtractPlugins(styleOptions), ...watching],
+});
+const mappingChunkOptions = (minify) => ({
+  ...sharedOptions,
+  entryPoints: ['src/element/mapping-chunk.ts'],
+  minify,
+  outfile: `dist/${mappingFile(minify)}`,
+  plugins: [...watching],
+});
+
+// Four bundles, each in a dev and a minified flavour: the element (`log2trace`, registers
+// <trace-visualizer> and brings its styles), the element's mapping file (`log2trace-mapping`, which the
+// element loads for `auto-mapping`), the headless core (`core`, no DOM and no styles, so it gets no
 // vanilla-extract plugins and loads in Node) and the headless mapping inference (`mapping`).
 const buildOptions = [
-  {
-    ...sharedOptions,
-    entryPoints: ['src/log2trace.ts'],
-    minify: true,
-    outfile: 'dist/log2trace.min.js',
-    plugins: [...makeVanillaExtractPlugins(styleOptions), ...watching],
-  },
-  {
-    ...sharedOptions,
-    entryPoints: ['src/log2trace.ts'],
-    minify: false,
-    outfile: 'dist/log2trace.js',
-    plugins: [...makeVanillaExtractPlugins(styleOptions), ...watching],
-  },
+  elementOptions(true),
+  elementOptions(false),
+  mappingChunkOptions(true),
+  mappingChunkOptions(false),
   {
     ...sharedOptions,
     entryPoints: ['src/core/index.ts'],

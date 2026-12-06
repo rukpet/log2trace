@@ -15,6 +15,7 @@ import { mappingSource } from '../../src/element/mapping-state.ts';
 import { wasInferred } from '../../src/shell/mapping-model.ts';
 import { readFileSync } from 'node:fs';
 import { readDemoJson } from '../support/demo-data.ts';
+import { MAPPING_API } from '../support/mapping-api.ts';
 
 const fintech = (): LogEntry[] => readDemoJson('data/fintech-logs.json') as LogEntry[];
 const confirm = JSON.parse(readFileSync(new URL('../fixtures/advice/fintech-confirm.json', import.meta.url), 'utf8')) as unknown;
@@ -44,8 +45,8 @@ test('needsInference: only with auto-mapping, while a role is unset or an adviso
 
 test('with the four required fields and auto-mapping the other roles are inferred, as without the required ones', () => {
   const state = new MappingState();
-  const full = payloadToIndex(fintech(), { autoMapping: true }, new MappingState());
-  const index = payloadToIndex(fintech(), { ...required, autoMapping: true }, state);
+  const full = payloadToIndex(fintech(), { autoMapping: true }, new MappingState(), MAPPING_API);
+  const index = payloadToIndex(fintech(), { ...required, autoMapping: true }, state, MAPPING_API);
   assert.equal(index.size, 21);
   assert.equal(index.roots.length, full.roots.length);
   assert.notEqual(state.result, null);
@@ -56,7 +57,7 @@ test('with the four required fields and auto-mapping the other roles are inferre
 
 test('without auto-mapping the four required fields are used exactly as they are', () => {
   const state = new MappingState();
-  const index = payloadToIndex(fintech(), required, state);
+  const index = payloadToIndex(fintech(), required, state, MAPPING_API);
   assert.equal(state.result, null);
   assert.equal(index.size, 61, 'one flat root span per record');
   assert.equal(index.roots.length, 61);
@@ -64,7 +65,7 @@ test('without auto-mapping the four required fields are used exactly as they are
 
 test('with every role set and an advisor, the advisor is consulted and its span kinds count as inferred', async () => {
   const bare = new MappingState();
-  payloadToIndex(fintech(), { autoMapping: true }, bare);
+  payloadToIndex(fintech(), { autoMapping: true }, bare, MAPPING_API);
   const config = applied(bare).config as TransformConfig;
   const fixed: TraceVisualizerConfig = { ...config, autoMapping: true, mappingAdvisor: '/api/mapping-advice' };
   delete fixed.spanKindRules;
@@ -73,7 +74,7 @@ test('with every role set and an advisor, the advisor is consulted and its span 
   const advisor: Advisor = (request) => { requests.push(request); return Promise.resolve(confirm); };
   const changes: unknown[] = [];
   const state = new MappingState((result) => changes.push(result), { config: () => fixed, refined: () => undefined, advisor: () => advisor });
-  payloadToIndex(fintech(), fixed, state);
+  payloadToIndex(fintech(), fixed, state, MAPPING_API);
   assert.equal(wasInferred(applied(state)), false, 'every field was set by the page');
   await settled();
   assert.equal(requests.length, 1, 'the advisor was asked although nothing had to be inferred');
@@ -83,17 +84,17 @@ test('with every role set and an advisor, the advisor is consulted and its span 
 
 test('no log records with auto-mapping is an empty result, not a mapping error', () => {
   const state = new MappingState();
-  payloadToIndex(fintech(), { autoMapping: true }, state);
+  payloadToIndex(fintech(), { autoMapping: true }, state, MAPPING_API);
   assert.notEqual(state.result, null);
 
   for (const config of [{ autoMapping: true }, { ...required, autoMapping: true }]) {
-    const index = payloadToIndex([], config, state);
+    const index = payloadToIndex([], config, state, MAPPING_API);
     assert.equal(index.size, 0);
     assert.equal(index.roots.length, 0);
     assert.equal(state.result, null, 'no inferred mapping is on screen');
   }
-  assert.equal(payloadToIndex([], required, state).size, 0, 'as with a mapping set by the page');
-  assert.throws(() => payloadToIndex([], {}, state), MappingError, 'without auto-mapping and without a mapping the attributes are still asked for');
+  assert.equal(payloadToIndex([], required, state, MAPPING_API).size, 0, 'as with a mapping set by the page');
+  assert.throws(() => payloadToIndex([], {}, state, MAPPING_API), MappingError, 'without auto-mapping and without a mapping the attributes are still asked for');
 });
 
 test('a new advisor is asked about the logs on screen, around the mapping applied already', async () => {
@@ -107,7 +108,7 @@ test('a new advisor is asked about the logs on screen, around the mapping applie
   await settled();
   assert.equal(requests.length, 0, 'nothing loaded yet: the next load will ask');
 
-  payloadToIndex(fintech(), current, state);
+  payloadToIndex(fintech(), current, state, MAPPING_API);
   const before = state.result;
   await settled();
   assert.equal(requests.length, 0, 'no advisor');

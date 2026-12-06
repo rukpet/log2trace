@@ -14,6 +14,7 @@ import type { TraceVisualizerConfig } from '../../src/element/config.ts';
 import { payloadToIndex } from '../../src/element/data-source.ts';
 import { copyableMapping } from '../../src/shell/mapping-model.ts';
 import { describeMapping } from '../../src/core/mapping/index.ts';
+import { MAPPING_API } from '../support/mapping-api.ts';
 
 const fintech = JSON.parse(readFileSync(new URL('../../demo/data/fintech-logs.json', import.meta.url), 'utf8')) as LogEntry[];
 const confirm = JSON.parse(readFileSync(new URL('../fixtures/advice/fintech-confirm.json', import.meta.url), 'utf8')) as unknown;
@@ -60,19 +61,19 @@ function rig(advisor: Advisor | undefined, config: TraceVisualizerConfig = { aut
 }
 
 test('mapping-advisor counts only with auto-mapping; chrome is the built-in model, anything else a URL', () => {
-  assert.equal(advisorFor({}), undefined);
-  assert.equal(advisorFor({ mappingAdvisor: '/x' }), undefined);
-  assert.equal(advisorFor({ autoMapping: true }), undefined);
-  assert.equal(advisorFor({ autoMapping: true, mappingAdvisor: '  ' }), undefined);
-  assert.equal(typeof advisorFor({ autoMapping: true, mappingAdvisor: 'chrome' }), 'function');
-  assert.equal(typeof advisorFor({ autoMapping: true, mappingAdvisor: '/api/mapping-advice' }), 'function');
-  assert.equal(advisorFor({ autoMapping: false, mappingAdvisor: 'chrome' }), undefined);
+  assert.equal(advisorFor({}, MAPPING_API), undefined);
+  assert.equal(advisorFor({ mappingAdvisor: '/x' }, MAPPING_API), undefined);
+  assert.equal(advisorFor({ autoMapping: true }, MAPPING_API), undefined);
+  assert.equal(advisorFor({ autoMapping: true, mappingAdvisor: '  ' }, MAPPING_API), undefined);
+  assert.equal(typeof advisorFor({ autoMapping: true, mappingAdvisor: 'chrome' }, MAPPING_API), 'function');
+  assert.equal(typeof advisorFor({ autoMapping: true, mappingAdvisor: '/api/mapping-advice' }, MAPPING_API), 'function');
+  assert.equal(advisorFor({ autoMapping: false, mappingAdvisor: 'chrome' }, MAPPING_API), undefined);
 });
 
 test('the heuristic mapping is applied at once; the advisor answer then re-applies it with source model', async () => {
   const fake = deferred();
   const { state, changes, refined } = rig(fake.advisor);
-  const config = state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/api/mapping-advice' });
+  const config = state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/api/mapping-advice' }, MAPPING_API);
   assert.equal(config.spanKindRules, undefined);
   assert.equal(changes.length, 1);
   assert.equal(changes[0].change, 'applied');
@@ -107,7 +108,7 @@ test('the heuristic mapping is applied at once; the advisor answer then re-appli
 test('an answer that confirms the mapping without changing the config updates the panel but does not rebuild or announce', async () => {
   const fake = deferred();
   const { state, changes, refined } = rig(fake.advisor);
-  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/x' });
+  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/x' }, MAPPING_API);
   await settled();
   fake.answer(same);
   await settled();
@@ -120,7 +121,7 @@ test('an answer that confirms the mapping without changing the config updates th
 test('an advisor that fails keeps the heuristic mapping and adds a warning', async () => {
   const fake = deferred();
   const { state, changes, refined } = rig(fake.advisor);
-  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/x' });
+  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/x' }, MAPPING_API);
   const before = state.result as MappingResult;
   await settled();
   fake.fail('the advisor answered 501: claude is not installed');
@@ -138,21 +139,21 @@ test('the advisor runs once per inferred mapping, not on a reload that reuses it
   const fake = deferred();
   const { state, refined } = rig(fake.advisor);
   const page: TraceVisualizerConfig = { autoMapping: true, mappingAdvisor: '/x' };
-  state.resolve(fintech, page);
-  state.resolve(fintech.slice(0, 40), page);
-  state.resolve(fintech, page);
+  state.resolve(fintech, page, MAPPING_API);
+  state.resolve(fintech.slice(0, 40), page, MAPPING_API);
+  state.resolve(fintech, page, MAPPING_API);
   await settled();
   assert.equal(fake.requests.length, 1);
 
   // the answer is applied to the newest logs
   const newest = fintech.slice(0, 50);
-  state.resolve(newest, page);
+  state.resolve(newest, page, MAPPING_API);
   fake.answer(confirm);
   await settled();
   assert.equal(refined.length, 1);
   assert.equal(refined[0].logs, newest);
   // and later reloads reuse the refined mapping
-  assert.equal(state.resolve(fintech, page).spanKindRules?.length, 7);
+  assert.equal(state.resolve(fintech, page, MAPPING_API).spanKindRules?.length, 7);
   await settled();
   assert.equal(fake.requests.length, 1);
 });
@@ -165,12 +166,12 @@ test('a pending answer is dropped when anything made it stale', async () => {
     ['a mapping attribute changed', (r) => { r.element.config = { ...page, traceIdField: 'service.region' }; }],
     ['mapping-advisor changed', (r) => { r.element.config = { ...page, mappingAdvisor: '/other' }; }],
     ['auto-mapping was turned off', (r) => { r.element.config = { mappingAdvisor: '/x' }; }],
-    ['a new inference', (r) => { r.state.invalidate(); r.state.resolve(fintech, page); }],
+    ['a new inference', (r) => { r.state.invalidate(); r.state.resolve(fintech, page, MAPPING_API); }],
   ];
   for (const [name, change] of cases) {
     const fake = deferred();
     const r = rig(fake.advisor, page);
-    r.state.resolve(fintech, page);
+    r.state.resolve(fintech, page, MAPPING_API);
     await settled();
     const first = r.changes.length;
     const mapping = r.state.result;
@@ -194,19 +195,19 @@ test('a pending answer is dropped when anything made it stale', async () => {
 test('without mapping-advisor or without auto-mapping nothing is asked', async () => {
   const fake = deferred();
   const none = rig(undefined);
-  none.state.resolve(fintech, { autoMapping: true });
+  none.state.resolve(fintech, { autoMapping: true }, MAPPING_API);
   await settled();
   assert.equal(none.changes.length, 1);
 
   const plain = new MappingState();
-  assert.ok(plain.resolve(fintech, { autoMapping: true, mappingAdvisor: '/x' }));
+  assert.ok(plain.resolve(fintech, { autoMapping: true, mappingAdvisor: '/x' }, MAPPING_API));
   assert.equal(fake.requests.length, 0);
 });
 
 test('payloadToIndex with a state that has an advisor still returns the heuristic trace first', async () => {
   const fake = deferred();
   const { state } = rig(fake.advisor);
-  const index = payloadToIndex(fintech, { autoMapping: true, mappingAdvisor: '/x' }, state);
+  const index = payloadToIndex(fintech, { autoMapping: true, mappingAdvisor: '/x' }, state, MAPPING_API);
   assert.equal(index.size, 21);
   await settled();
   assert.equal(fake.requests.length, 1);
@@ -223,7 +224,7 @@ test('the question to the advisor is aborted when the answer is stale: other dat
   });
   const ask = async (): Promise<MappingState> => {
     const { state } = rig(advisor, page);
-    state.resolve(fintech, page);
+    state.resolve(fintech, page, MAPPING_API);
     await settled();
     return state;
   };
@@ -241,7 +242,7 @@ test('the question to the advisor is aborted when the answer is stale: other dat
 
   const third = await ask();
   const abandoned = signals.at(-1);
-  third.resolve(fintech, { ...page, traceIdField: 'trace.id' }); // other fields set by the page: a new inference asks again
+  third.resolve(fintech, { ...page, traceIdField: 'trace.id' }, MAPPING_API); // other fields set by the page: a new inference asks again
   await settled();
   assert.equal(abandoned?.aborted, true, 'a new inference aborts the old question');
   assert.equal(signals.at(-1)?.aborted, false, 'the new question is live');
@@ -254,7 +255,7 @@ test('an answer that settled is not aborted afterwards', async () => {
   const fake = deferred();
   let signal: AbortSignal | undefined;
   const { state } = rig((request, s) => { signal = s as AbortSignal; return fake.advisor(request); });
-  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/x' });
+  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/x' }, MAPPING_API);
   await settled();
   fake.answer(confirm);
   await settled();
@@ -265,7 +266,7 @@ test('an answer that settled is not aborted afterwards', async () => {
 test('clear() lets go of the logs of the last load, and an answer on its way is dropped', async () => {
   const fake = deferred();
   const { state, changes, refined } = rig(fake.advisor);
-  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/api/mapping-advice' });
+  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/api/mapping-advice' }, MAPPING_API);
   // `latest` is private and has no accessor; the test reads it to see that a large log array does not stay reachable.
   const held = (): LogEntry[] => (state as unknown as { latest: LogEntry[] }).latest;
   assert.equal(held(), fintech);
@@ -276,7 +277,7 @@ test('clear() lets go of the logs of the last load, and an answer on its way is 
   assert.equal(refined.length, 0, 'the answer for the cleared logs is not applied');
   assert.equal(changes.at(-1)?.result, null);
   // a second clear, with no mapping applied, releases too
-  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/api/mapping-advice' });
+  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/api/mapping-advice' }, MAPPING_API);
   state.clear();
   state.clear();
   assert.equal(held().length, 0);

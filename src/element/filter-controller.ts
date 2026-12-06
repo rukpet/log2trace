@@ -15,8 +15,9 @@ import type { FetchCallback, FilterSource, FilterValue } from '../core/config.ts
 import { FilterModel } from '../core/filter-model.ts';
 import type { TraceStore } from '../core/store.ts';
 import type { TraceVisualizerConfig } from './config.ts';
-import { emptyIndex, fetchFiltered, payloadToIndex, type FetchLike } from './data-source.ts';
-import type { MappingState } from './mapping-state.ts';
+import { emptyIndex, fetchFiltered, indexPayload, type FetchLike } from './data-source.ts';
+import { mappingLoader, type MappingLoader } from './mapping-loader.ts';
+import { MappingState } from './mapping-state.ts';
 
 /** What the controller needs of the filter bar. */
 export interface FilterBarLike {
@@ -45,6 +46,8 @@ export interface FilterHost {
   readonly fetchImpl?: FetchLike;
   /** The applied mapping, so that a fetch reuses what inference chose for the first load. */
   readonly mapping?: MappingState;
+  /** Where the mapping code comes from when an answer needs inference; the element's own loader by default. */
+  readonly mappingLoader?: MappingLoader;
 }
 
 /** The controller of one element's filters. */
@@ -138,7 +141,11 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
         callback: this.host.fetchCallback(),
         fetchImpl: this.host.fetchImpl,
       });
-      if (payload !== null && token === this.fetchToken) this.host.store.setData(payloadToIndex(payload, config, this.host.mapping));
+      if (payload !== null && token === this.fetchToken) {
+        // logs that need inference wait for the mapping code, and are dropped if another fetch started meanwhile
+        const index = await indexPayload(payload, () => config, this.host.mapping ?? new MappingState(), this.host.mappingLoader ?? mappingLoader, () => token === this.fetchToken);
+        if (index !== null) this.host.store.setData(index);
+      }
     } catch (error) {
       if (token === this.fetchToken) {
         // Same as a failed `data-url` load: the status message shows the error, not "No trace data loaded".

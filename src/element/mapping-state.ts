@@ -13,10 +13,17 @@
 
 import type { TransformConfig } from '../core/index.ts';
 import type { Advisor, MappingResult } from '../core/mapping/index.ts';
-import { chromeAdvisor, inferTransformConfig, inferWithAdvisor, MAPPING_ROLES, urlAdvisor } from '../core/mapping/index.ts';
+import { MAPPING_ROLES } from '../core/mapping/types.ts';
 import type { LogEntry } from '../core/config.ts';
 import { attributeString, wasInferred } from '../shell/mapping-model.ts';
 import type { TraceVisualizerConfig } from './config.ts';
+
+/**
+ * The part of the mapping code the element calls. It is loaded on demand (see `mapping-loader.ts`) and
+ * handed to the functions here, so that this file, and with it the element, carries none of the
+ * inference. Only the roles and the description of a mapping (small) are imported directly.
+ */
+export type MappingApi = Pick<typeof import('../core/mapping/index.ts'), 'inferTransformConfig' | 'inferWithAdvisor' | 'chromeAdvisor' | 'urlAdvisor'>;
 
 /** The mapping could not be worked out or is missing; the message is for the status area. */
 export class MappingError extends Error {
@@ -64,10 +71,10 @@ export function mappingSource(result: MappingResult): 'model' | 'heuristic' | 'f
  * The advisor the `mapping-advisor` attribute asks for, or `undefined` when there is none. It counts only
  * together with `auto-mapping`. `chrome` is the model built into Chrome, any other value a URL.
  */
-export function advisorFor(config: TraceVisualizerConfig): Advisor | undefined {
+export function advisorFor(config: TraceVisualizerConfig, api: MappingApi): Advisor | undefined {
   const value = config.mappingAdvisor?.trim();
   if (config.autoMapping !== true || value === undefined || value === '') return undefined;
-  return value === 'chrome' ? chromeAdvisor() : urlAdvisor(value);
+  return value === 'chrome' ? api.chromeAdvisor() : api.urlAdvisor(value);
 }
 
 /**
@@ -98,13 +105,21 @@ function missingAttributes(fixed: Partial<TransformConfig>): string[] {
  * The message for logs that arrived without a complete mapping and `auto-mapping` off: what is wrong,
  * and the attributes that would fix it, one per line after the first line when they could be inferred.
  */
-export function missingMappingMessage(logs: readonly LogEntry[], config: TraceVisualizerConfig): string {
+export function missingMappingMessage(logs: readonly LogEntry[], config: TraceVisualizerConfig, api: MappingApi): string {
   const fixed = setTransformFields(config);
-  const result = inferTransformConfig(logs, { fixed });
+  const result = api.inferTransformConfig(logs, { fixed });
   if (result.config === null) {
     return `These look like plain logs without a complete mapping, and none could be inferred. Set ${missingAttributes(fixed).join(', ')}.`;
   }
   return `These look like plain logs without a complete mapping. Add the auto-mapping attribute, or set these attributes:\n${attributeString(result.config, '\n')}`;
+}
+
+/**
+ * The message for logs without a complete mapping and `auto-mapping` off when the mapping code could not
+ * be loaded: the attributes still missing, without suggested fields.
+ */
+export function missingMappingFallback(config: TraceVisualizerConfig): string {
+  return `These look like plain logs without a complete mapping. Add the auto-mapping attribute, or set ${missingAttributes(setTransformFields(config)).join(', ')}.`;
 }
 
 /** The message for `auto-mapping` that found no mapping. */
@@ -142,6 +157,8 @@ export class MappingState {
    * and what is restored when `mapping-advisor` goes away. Never changed by an advisor's answer.
    */
   private heuristic: MappingResult | null = null;
+  /** The mapping code of the latest inference, which a new question to a model is asked with. */
+  private api: MappingApi | null = null;
   private key = '';
   private stale = false;
   /** Bumped by everything that makes a pending advisor answer out of date. */
@@ -181,13 +198,13 @@ export class MappingState {
    */
   reconsult(): void {
     const heuristic = this.heuristic;
-    if (heuristic === null || heuristic.config === null || this.applied === null || this.stale || this.refinement === undefined) {
+    if (heuristic === null || heuristic.config === null || this.applied === null || this.stale || this.refinement === undefined || this.api === null) {
       this.invalidate();
       return;
     }
     this.generation++; // an answer still on its way is for the old advisor
     this.cancelPending();
-    this.consult(heuristic, setTransformFields(this.refinement.config()));
+    this.consult(heuristic, setTransformFields(this.refinement.config()), this.api);
   }
 
   /**
@@ -224,17 +241,18 @@ export class MappingState {
     if (this.applied === null) return;
     this.applied = null;
     this.heuristic = null;
+    this.api = null;
     this.key = '';
     this.onChange?.(null, 'applied');
   }
 
   /**
    * The mapping to transform `logs` with: the one applied already when the fields the page set are the
-   * same, else a new inference around those fields.
+   * same, else a new inference around those fields, with the loaded mapping code `api`.
    *
    * @throws {MappingError} When no mapping can be inferred.
    */
-  resolve(logs: readonly LogEntry[], config: TraceVisualizerConfig): TransformConfig {
+  resolve(logs: readonly LogEntry[], config: TraceVisualizerConfig, api: MappingApi): TransformConfig {
     const fixed = setTransformFields(config);
     const key = JSON.stringify(fixed);
     if (this.applied !== null && this.applied.config !== null && !this.stale && key === this.key) {
@@ -242,20 +260,21 @@ export class MappingState {
       return this.applied.config;
     }
 
-    const result = inferTransformConfig(logs, { fixed });
+    const result = api.inferTransformConfig(logs, { fixed });
     if (result.config === null) {
       this.clear(); // the old mapping is not what is on screen any more
       throw new MappingError(inferenceFailedMessage(result, fixed));
     }
     this.applied = result;
     this.heuristic = result;
+    this.api = api;
     this.key = key;
     this.stale = false;
     this.latest = logs as LogEntry[];
     this.generation++;
     this.cancelPending(); // the answer for the previous inference is of no use
     this.onChange?.(result, 'applied');
-    this.consult(result, fixed);
+    this.consult(result, fixed, api);
     return result.config;
   }
 
@@ -265,13 +284,13 @@ export class MappingState {
    * set or `mapping-advisor` changed, `auto-mapping` turned off); otherwise a failure adds a warning and
    * an accepted suggestion replaces the mapping (and rebuilds the trace when the config changed).
    */
-  private consult(heuristic: MappingResult, fixed: Partial<TransformConfig>): void {
+  private consult(heuristic: MappingResult, fixed: Partial<TransformConfig>, api: MappingApi): void {
     const refinement = this.refinement;
     if (refinement === undefined) return;
     const config = refinement.config();
     let advisor: Advisor | undefined;
     try {
-      advisor = (refinement.advisor ?? advisorFor)(config);
+      advisor = refinement.advisor !== undefined ? refinement.advisor(config) : advisorFor(config, api);
     } catch {
       return;
     }
@@ -282,7 +301,7 @@ export class MappingState {
     const asked = JSON.stringify(setTransformFields(config));
     const controller = new AbortController();
     this.pending = controller;
-    void inferWithAdvisor(logs, advisor, { fixed, heuristic, signal: controller.signal }).then((merged) => {
+    void api.inferWithAdvisor(logs, advisor, { fixed, heuristic, signal: controller.signal }).then((merged) => {
       if (this.pending === controller) this.pending = null;
       const now = refinement.config();
       const wanted = generation === this.generation && this.heuristic === heuristic

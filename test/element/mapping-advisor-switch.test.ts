@@ -11,6 +11,7 @@ import type { LogEntry, TransformConfig } from '../../src/core/index.ts';
 import type { Advisor, AdvisorRequest, MappingResult } from '../../src/core/mapping/index.ts';
 import { mappingSource, MappingState, type MappingChange } from '../../src/element/mapping-state.ts';
 import type { TraceVisualizerConfig } from '../../src/element/config.ts';
+import { MAPPING_API } from '../support/mapping-api.ts';
 
 const fintech = JSON.parse(readFileSync(new URL('../../demo/data/fintech-logs.json', import.meta.url), 'utf8')) as LogEntry[];
 const confirm = JSON.parse(readFileSync(new URL('../fixtures/advice/fintech-confirm.json', import.meta.url), 'utf8')) as unknown;
@@ -61,7 +62,7 @@ function current(state: MappingState): MappingResult {
 
 test('a working advisor after a failed one is asked, and answers, around the clean heuristic', async () => {
   const r = rig();
-  r.state.resolve(fintech, { autoMapping: true });
+  r.state.resolve(fintech, { autoMapping: true }, MAPPING_API);
   const heuristicWarnings = [...current(r.state).warnings];
 
   r.use(() => Promise.reject(new Error('the advisor answered 502: claude exited with an error')));
@@ -80,7 +81,7 @@ test('a working advisor after a failed one is asked, and answers, around the cle
 
 test('an advisor that proposes no span kind rules replaces the rules of the one before it', async () => {
   const r = rig();
-  r.state.resolve(fintech, { autoMapping: true });
+  r.state.resolve(fintech, { autoMapping: true }, MAPPING_API);
 
   r.use(() => Promise.resolve(confirm));
   await settled();
@@ -98,7 +99,7 @@ test('an advisor that proposes no span kind rules replaces the rules of the one 
 
 test('removing the advisor restores the heuristic mapping, indexes the logs again and tells the page', async () => {
   const r = rig();
-  r.state.resolve(fintech, { autoMapping: true });
+  r.state.resolve(fintech, { autoMapping: true }, MAPPING_API);
   const heuristic = current(r.state);
 
   r.use(() => Promise.resolve(confirm));
@@ -123,7 +124,7 @@ test('removing the advisor restores the heuristic mapping, indexes the logs agai
 
 test('removing the advisor after one that kept the config only updates the result', async () => {
   const r = rig();
-  r.state.resolve(fintech, { autoMapping: true });
+  r.state.resolve(fintech, { autoMapping: true }, MAPPING_API);
   r.use(() => Promise.resolve(noRules));
   await settled();
   assert.equal(mappingSource(current(r.state)), 'model', 'the model confirmed the fields');
@@ -138,7 +139,7 @@ test('removing the advisor after one that kept the config only updates the resul
 
 test('removing the advisor with its answer still on the way drops the answer', async () => {
   const r = rig();
-  r.state.resolve(fintech, { autoMapping: true });
+  r.state.resolve(fintech, { autoMapping: true }, MAPPING_API);
   let release: (value: unknown) => void = () => undefined;
   r.use(() => new Promise((resolve) => { release = resolve; }));
   await settled();

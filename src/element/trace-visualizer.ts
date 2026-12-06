@@ -39,7 +39,8 @@ import {
   type TraceStore,
   type TransformConfig,
 } from '../core/index.ts';
-import { describeMapping, type MappingResult } from '../core/mapping/index.ts';
+import type { MappingResult } from '../core/mapping/index.ts';
+import { describeMapping } from '../core/mapping/describe.ts';
 import type { SpanIndex } from '../core/span-index.ts';
 import * as a11yStyles from '../kit/a11y.css.ts';
 import { h } from '../kit/dom.ts';
@@ -76,9 +77,10 @@ import type { WaterfallController } from '../views/waterfall/controller.ts';
 import type { PainterStats, WaterfallPainter } from '../views/waterfall/paint/dom.ts';
 import { WaterfallView, waterfallDefinition } from '../views/waterfall/view.ts';
 import { isTransformReady, kindColorOverrides, mergeConfig, readConfig, readViews, type TraceVisualizerConfig } from './config.ts';
-import { fetchJson, indexLogs, payloadToIndex } from './data-source.ts';
+import { fetchJson, indexLogs, indexPayload, needsMappingApi, payloadToIndex } from './data-source.ts';
 import { FilterController } from './filter-controller.ts';
-import { MappingError, MappingState, TRANSFORM_KEYS, allRolesSet, mappingSource, needsInference, type MappingChange } from './mapping-state.ts';
+import { MappingCodeError, mappingLoader } from './mapping-loader.ts';
+import { MappingError, MappingState, TRANSFORM_KEYS, allRolesSet, mappingSource, missingMappingFallback, needsInference, type MappingChange } from './mapping-state.ts';
 import * as styles from './element.css.ts';
 
 registerView(waterfallDefinition);
@@ -196,6 +198,8 @@ export class TraceVisualizerElement extends HTMLElement {
   private fetchCallbackValue: FetchCallback | null = null;
   private statusKey = '';
   private loadToken = 0;
+  /** Counts filter fetches, whose data replaces logs that are still waiting for the mapping code. */
+  private filterFetches = 0;
   /**
    * How to load again the logs that failed for want of a mapping (`data-url` or `logData`), while that
    * load, or its reload, is still the latest one (`token`). A change of a mapping attribute runs it
@@ -250,6 +254,7 @@ export class TraceVisualizerElement extends HTMLElement {
         // filtered data replaces the logs a mapping error left behind: they are not loaded again
         fetchStarted: () => {
           this.mappingRecovery = null;
+          this.filterFetches++; // logs still waiting for the mapping code are not shown over it
         },
         mapping: this.mappingState,
       },
@@ -302,13 +307,59 @@ export class TraceVisualizerElement extends HTMLElement {
     }
     // New logs may have another shape: infer again, around the attributes plus any partial config given.
     this.mappingState.invalidate();
+    const api = mappingLoader.loaded() ?? undefined;
+    if (api === undefined && needsMappingApi(input.logs, merged)) {
+      // the mapping code is a separate file: load it, then start over (with what the page has set by then)
+      this.loadMappingThen(input, merged);
+      return;
+    }
     try {
-      this.accept(payloadToIndex(input.logs, merged, this.mappingState));
+      this.accept(payloadToIndex(input.logs, merged, this.mappingState, api));
     } catch (error) {
       if (!(error instanceof MappingError)) throw error;
-      this.mappingRecovery = { token: this.loadToken, run: () => { if (!this.filters.hasExternal()) this.loadLogs(input); } };
-      this.shared.setPhase('error', error.message);
+      this.failForMapping(input, error.message);
     }
+  }
+
+  /** The logs of `logData` lack a mapping: show why, and load them again when the page changes the mapping. */
+  private failForMapping(input: LogDataInput, message: string): void {
+    this.mappingRecovery = { token: this.loadToken, run: () => { if (!this.filters.hasExternal()) this.loadLogs(input); } };
+    this.shared.setPhase('error', message);
+  }
+
+  /**
+   * Show the loading state while the mapping code is on its way, then load the logs again, unless
+   * another load or a filter fetch started meanwhile. A failed load is an error and the next load tries
+   * again; without `auto-mapping` the message still lists the attributes to set (without suggested
+   * fields), and setting them loads the logs, which then need no mapping code.
+   */
+  private loadMappingThen(input: LogDataInput, config: TraceVisualizerConfig): void {
+    const token = this.loadToken;
+    const fetches = this.filterFetches;
+    const current = (): boolean => token === this.loadToken && fetches === this.filterFetches;
+    this.shared.setPhase('loading');
+    mappingLoader.load().then(
+      () => {
+        if (!current()) return;
+        try {
+          this.loadLogs(input);
+        } catch (error) {
+          // the setter would have thrown this to the page; from a promise it would be an unhandled rejection
+          this.shared.setPhase('error', error instanceof Error ? error.message : 'Failed to load the logs');
+        }
+      },
+      (error: unknown) => {
+        if (!current()) return;
+        this.mappingState.clear(); // nothing on screen comes from an inferred mapping any more
+        if (config.autoMapping !== true) this.failForMapping(input, missingMappingFallback(config));
+        else this.shared.setPhase('error', error instanceof Error ? error.message : 'Failed to load the log mapping code');
+      },
+    );
+  }
+
+  /** Start loading the mapping code of `auto-mapping` before logs need it. A failure shows when a load needs it. */
+  private preloadMapping(): void {
+    if (this.connected !== null && this.config.autoMapping === true) mappingLoader.load().catch(() => undefined);
   }
 
   /** Whether logs without a (complete) mapping get one inferred from their contents. Reflects the `auto-mapping` attribute. */
@@ -512,6 +563,7 @@ export class TraceVisualizerElement extends HTMLElement {
   connectedCallback(): void {
     this.mount();
     this.configChanged();
+    this.preloadMapping();
     const { dataUrl } = this.config;
     if (dataUrl !== undefined && !this.filters.hasExternal() && this.shared.state.data.index.size === 0 && this.shared.state.data.phase !== 'loading') {
       void this.loadConfigured();
@@ -581,8 +633,12 @@ export class TraceVisualizerElement extends HTMLElement {
    * more, so `mapping` and the button go. Turned on: the next load infers.
    */
   private autoMappingChanged(): void {
-    if (this.config.autoMapping === true) this.mappingState.invalidate();
-    else this.mappingState.clear();
+    if (this.config.autoMapping === true) {
+      this.mappingState.invalidate();
+      this.preloadMapping();
+    } else {
+      this.mappingState.clear();
+    }
   }
 
   /**
@@ -870,13 +926,21 @@ export class TraceVisualizerElement extends HTMLElement {
     this.shared.setPhase('loading');
     try {
       const payload = await fetchJson<TraceData | LogEntry[]>(url);
-      if (token === this.loadToken) this.accept(payloadToIndex(payload, this.loadConfig(payload, transform), this.mappingState));
+      if (token === this.loadToken) {
+        // logs that need inference wait for the mapping code (still the loading phase); a newer load drops the answer
+        const index = await indexPayload(payload, () => this.loadConfig(payload, transform), this.mappingState, mappingLoader, () => token === this.loadToken);
+        if (index !== null && token === this.loadToken) this.accept(index);
+      }
     } catch (error) {
       if (token === this.loadToken) {
         // Nothing on screen comes from the previous dataset's mapping any more: no stale button, panel or `mapping`.
         this.mappingState.clear();
-        if (fromDataUrl && error instanceof MappingError) this.mappingRecovery = { token, run: () => { if (!this.filters.hasExternal()) void this.loadConfigured(); } };
-        this.shared.setPhase('error', error instanceof Error ? error.message : 'Failed to load trace data');
+        // Without `auto-mapping` the mapping code only adds suggested fields to the message: when it could
+        // not be loaded, the message lists the attributes to set, as for a mapping error.
+        const unmapped = error instanceof MappingCodeError && this.config.autoMapping !== true;
+        if (fromDataUrl && (error instanceof MappingError || unmapped)) this.mappingRecovery = { token, run: () => { if (!this.filters.hasExternal()) void this.loadConfigured(); } };
+        const message = unmapped ? missingMappingFallback(this.config) : error instanceof Error ? error.message : 'Failed to load trace data';
+        this.shared.setPhase('error', message);
       }
     }
   }

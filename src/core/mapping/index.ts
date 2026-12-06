@@ -17,7 +17,9 @@
  * if (config !== null) transformLogs(logs, config);
  * ```
  *
- * The package root re-exports all of this next to the `<trace-visualizer>` element.
+ * The package root re-exports only the types of this entry (and `MAPPING_ROLES`): the `<trace-visualizer>`
+ * element loads this code as a separate file when `auto-mapping` needs it, so the root does not carry it.
+ * Import the functions from `log2trace-ui/mapping`.
  *
  * @module log2trace-ui/mapping
  */
