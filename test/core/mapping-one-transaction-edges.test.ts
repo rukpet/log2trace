@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { isOpaqueId } from '../../src/core/mapping/columns.ts';
 import { infer } from '../support/mapping-assertions.ts';
 import { logsJsonDataset } from '../support/mapping-reference.ts';
-import { oneTransactionDataset } from '../support/mapping-one-transaction.ts';
+import { hostPerServiceLogs, oneTransactionDataset } from '../support/mapping-one-transaction.ts';
 import { ordersDataset } from '../support/mapping-synthetic.ts';
 import { orders } from '../support/mapping-repetition.ts';
 
@@ -64,4 +64,26 @@ test('logs.json, whose single id has no name hint, keeps its trace id and its ru
   assert.equal(choice.path, 'text.BTMID');
   const paths = choice.alternatives.map((alternative) => alternative.path);
   assert.ok(paths.includes('text.MachineName') && paths.includes('text.RequesterID'), paths.join(', '));
+});
+
+/** A slice of the one-transaction file with one stray record of another shape (it adds a root). */
+function withStray(records: number, seed: number): never {
+  const logs = oneTransactionDataset(seed).logs.slice(0, records);
+  const stray = { ...logs[0], text: { GroupKey: (logs[0].text as Record<string, unknown>).GroupKey, Kind: 'audit' } };
+  return [...logs.slice(0, 10), stray, ...logs.slice(10)] as never;
+}
+
+test('a stray record of another shape adds a root, and the constant id stays the trace id', () => {
+  for (const seed of SEEDS) {
+    const result = infer(withStray(48, seed));
+    assert.equal(result.config?.traceIdField, 'text.GroupKey', `seed ${seed}`);
+    assert.equal(result.quality?.traces, 1, `seed ${seed}`);
+  }
+});
+
+test('span name: a host the service determines does not win over the action, although it gives fewer roots', () => {
+  // The root service logs two actions, so naming spans by action leaves two roots and by host one.
+  const result = infer(hostPerServiceLogs() as never);
+  assert.equal(result.config?.traceIdField, 'text.Key');
+  assert.equal(result.config?.spanNameField, 'text.Action');
 });

@@ -24,6 +24,9 @@ const WIDE_TRACES = 0.5;
 const ORPHAN_SHARE = 0.05;
 const MAX_ROOTS_PER_TRACE = 1.1;
 
+/** One trace in which this share of the spans are roots has no tree in it: the records hold no parent links. */
+const NO_TREE_ROOTS = 0.5;
+
 /** A field whose value moves to the next value in order of first appearance this often is a rotation (a worker, a lane), not a trace. */
 const ROTATION = 0.8;
 const MIN_REVISITS = 3;
@@ -91,12 +94,13 @@ function headOf(ctx: Context): readonly object[] {
 }
 
 /**
- * Whether one trace over all records forms one tree. It does not when the records hold no parent links:
- * then every span is a root, one trace tells nothing, and the field that split the records is better.
+ * Whether one trace over all records forms a tree. It does not when the records hold no parent links:
+ * then (nearly) every span is a root, one trace tells nothing, and the field that split the records is better.
  */
 export function isOneTree(ctx: Context, config: TransformConfig): boolean {
   const trees = treesOf(headOf(ctx), config);
-  return trees.traces === 0 || trees.roots / trees.traces <= MAX_ROOTS_PER_TRACE;
+  // A stray record or two of another shape adds a root; only a trace that is mostly roots is no tree.
+  return trees.roots <= 1 || trees.roots < NO_TREE_ROOTS * trees.spans;
 }
 
 function isComplete(trees: Trees, named: number): boolean {

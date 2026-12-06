@@ -17,6 +17,16 @@ import { linkWeakness, rootShare, type Trialer } from './trials.ts';
 
 const MAX_NAME_TRIALS = 6;
 
+/**
+ * A name the service determines (a host per service, a near-constant) gives one span per service, and a
+ * coarser grouping always links at least as well in a trial. A name that splits services is preferred
+ * unless it links this many times worse.
+ */
+const COARSE_ADVANTAGE = 2;
+
+/** Share of records whose service the preferred name tells (the most common service for that name). */
+const NAME_TELLS_SERVICE = 0.6;
+
 interface Trialled {
   readonly candidate: NameCandidate;
   readonly trial: Trial;
@@ -61,6 +71,7 @@ export function chooseSpanName(
     if (Math.abs(a.objective - b.objective) > Math.max(1e-9, 0.02 * low)) return a.objective - b.objective;
     return byRank(a.candidate, b.candidate);
   });
+  preferSplittingName(trialled, keysOf(trialer.records, serviceField), trialer.records);
   if (trialled.length === 0) {
     choices.spanNameField = emptyChoice('no field looks like a span name');
     return undefined;
@@ -90,6 +101,21 @@ export function chooseSpanName(
     source: 'heuristic',
   };
   return top.candidate.path;
+}
+
+/**
+ * When the best trial is a name the service determines, move the best name that splits services in front
+ * of it if it links at most `COARSE_ADVANTAGE` times worse (see there). Sorts `trialled` in place.
+ */
+function preferSplittingName(trialled: Trialled[], serviceKeys: readonly (string | undefined)[], records: readonly object[]): void {
+  const top = trialled[0];
+  const splits = (t: Trialled): boolean => determinedShare(serviceKeys, keysOf(records, t.candidate.path)) < DETERMINED;
+  if (top === undefined || splits(top)) return;
+  // An operation belongs to a service, so its name mostly tells the service; a random pod or worker does not.
+  const names = (t: Trialled): boolean => splits(t) && determinedShare(keysOf(records, t.candidate.path), serviceKeys) >= NAME_TELLS_SERVICE;
+  const index = trialled.findIndex(names);
+  if (index < 0 || trialled[index].objective > COARSE_ADVANTAGE * top.objective) return;
+  trialled.unshift(...trialled.splice(index, 1));
 }
 
 /** Stage: spans are made of the records of one service and name, or of one service alone if that links better. */
