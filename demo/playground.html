@@ -614,7 +614,7 @@
   }
 
   /**
-   * Bring the Auto Mapping section, the Log Field Mapping panel and the element in line with the controls.
+   * Bring the Auto Mapping section and the Log Field Mapping panel in line with the controls (the element follows in `syncElementMapping`).
    * The section applies to log data only; with auto-mapping on, the field inputs stay visible but are disabled.
    */
   function syncAutoMappingControls() {
@@ -626,7 +626,14 @@
     $('pg-tf-advisor-wrap').hidden = !on;
     $('pg-tf-advisor-url').hidden = $('pg-tf-advisor').value !== 'url';
     for (const el of $('pg-transform-panel').querySelectorAll('input, select, button')) el.disabled = on;
-    // set the element before its logs, so they are mapped the way the controls say
+  }
+
+  /**
+   * Set `auto-mapping` and `mapping-advisor` on the element. Called in the same task as `viz.logData`,
+   * just before it: a new advisor set while the old logs are still on screen would be asked about them.
+   */
+  function syncElementMapping() {
+    const on = isAutoMapping();
     const advisor = readAdvisor();
     if (viz.autoMapping !== on) viz.autoMapping = on;
     if ((viz.getAttribute('mapping-advisor') ?? '') !== advisor) {
@@ -1008,6 +1015,7 @@
       if (generation !== loadGeneration) return; // a newer load started meanwhile
       populateFieldSuggestions(logs);
       const t0 = performance.now();
+      syncElementMapping();
       viz.logData = { logs, config: isAutoMapping() ? undefined : readTransformConfigFromInputs() };
       updateMetricsStrip(performance.now() - t0);
       syncShellAndCarriers();
@@ -1050,6 +1058,7 @@
         const g0 = performance.now();
         const flatLogs = generateFlatLogs(n * 2, seed);
         const g1 = performance.now();
+        syncElementMapping();
         viz.logData = { logs: flatLogs, config: isAutoMapping() ? undefined : FLAT_TRANSFORM_CONFIG };
         updateMetricsStrip(performance.now() - g1, g1 - g0);
       } else {
@@ -1062,7 +1071,10 @@
     } else if (source === 'custom' && customParsedPayload) {
       const t0 = performance.now();
       if (customPayloadKind === 'otel') viz.traceData = customParsedPayload;
-      else viz.logData = { logs: customParsedPayload, config: isAutoMapping() ? undefined : readTransformConfigFromInputs() };
+      else {
+        syncElementMapping();
+        viz.logData = { logs: customParsedPayload, config: isAutoMapping() ? undefined : readTransformConfigFromInputs() };
+      }
       updateMetricsStrip(performance.now() - t0);
       syncShellAndCarriers();
     }

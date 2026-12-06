@@ -13,10 +13,9 @@
 
 import type { FetchCallback, FilterSource, FilterValue } from '../core/config.ts';
 import { FilterModel } from '../core/filter-model.ts';
-import { buildSpanIndex } from '../core/span-index.ts';
 import type { TraceStore } from '../core/store.ts';
 import type { TraceVisualizerConfig } from './config.ts';
-import { fetchFiltered, payloadToIndex, type FetchLike } from './data-source.ts';
+import { emptyIndex, fetchFiltered, payloadToIndex, type FetchLike } from './data-source.ts';
 import type { MappingState } from './mapping-state.ts';
 
 /** What the controller needs of the filter bar. */
@@ -41,14 +40,11 @@ export interface FilterHost {
   dispatch(type: string, detail: unknown): void;
   /** The state the status message depends on (fetching, required fields) changed. */
   statusChanged(): void;
+  /** A fetch through the filters starts: what it shows replaces what was loaded before. */
+  fetchStarted?(): void;
   readonly fetchImpl?: FetchLike;
   /** The applied mapping, so that a fetch reuses what inference chose for the first load. */
   readonly mapping?: MappingState;
-}
-
-/** The index of nothing, shown while required filters are unfilled and after a failed fetch. */
-function emptyIndex(): ReturnType<typeof buildSpanIndex> {
-  return buildSpanIndex({ resourceSpans: [] });
 }
 
 /** The controller of one element's filters. */
@@ -123,6 +119,7 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
   /** Ask the data source for the data the external filters describe. */
   async fetch(): Promise<void> {
     const token = ++this.fetchToken;
+    this.host.fetchStarted?.();
     if (this.model.requiredUnfilled()) {
       this.host.store.setData(emptyIndex());
       // Nothing on screen comes from the inferred mapping now; this also drops a model answer still on its way.

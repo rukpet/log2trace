@@ -78,7 +78,7 @@ import { WaterfallView, waterfallDefinition } from '../views/waterfall/view.ts';
 import { isTransformReady, kindColorOverrides, mergeConfig, readConfig, readViews, type TraceVisualizerConfig } from './config.ts';
 import { fetchJson, indexLogs, payloadToIndex } from './data-source.ts';
 import { FilterController } from './filter-controller.ts';
-import { MappingError, MappingState, TRANSFORM_KEYS, mappingSource, type MappingChange } from './mapping-state.ts';
+import { MappingError, MappingState, TRANSFORM_KEYS, allRolesSet, mappingSource, needsInference, type MappingChange } from './mapping-state.ts';
 import * as styles from './element.css.ts';
 
 registerView(waterfallDefinition);
@@ -194,8 +194,13 @@ export class TraceVisualizerElement extends HTMLElement {
   private fetchCallbackValue: FetchCallback | null = null;
   private statusKey = '';
   private loadToken = 0;
-  /** The load (token) of `data-url` that failed for want of a mapping and is still what the element shows; else -1. */
-  private mappingErrorToken = -1;
+  /**
+   * How to load again the logs that failed for want of a mapping (`data-url` or `logData`), while that
+   * load, or its reload, is still the latest one (`token`). A change of a mapping attribute runs it
+   * again (see {@link reloadAfterMappingError}).
+   */
+  private mappingRecovery: { token: number; readonly run: () => void } | null = null;
+  private recoveryScheduled = false;
   private apiSelecting = false;
   private appliedHeight: number | undefined;
   private appliedKindVars = new Set<string>();
@@ -240,6 +245,10 @@ export class TraceVisualizerElement extends HTMLElement {
         fetchCallback: () => this.fetchCallbackValue,
         dispatch: (type, detail) => this.emit(type, detail),
         statusChanged: () => this.renderStatus(),
+        // filtered data replaces the logs a mapping error left behind: they are not loaded again
+        fetchStarted: () => {
+          this.mappingRecovery = null;
+        },
         mapping: this.mappingState,
       },
       (events) => new FilterBar(events),
@@ -263,6 +272,7 @@ export class TraceVisualizerElement extends HTMLElement {
   /** Show a pre-built OTel trace. */
   set traceData(data: TraceData) {
     this.loadToken++;
+    this.mappingRecovery = null;
     this.accept(payloadToIndex(data, {}, this.mappingState));
   }
 
@@ -272,8 +282,16 @@ export class TraceVisualizerElement extends HTMLElement {
    * which attributes to set.
    */
   set logData(input: LogDataInput) {
+    this.mappingRecovery = null;
+    this.loadLogs(input);
+  }
+
+  /** Index the logs of `logData`; also how they are loaded again after a mapping error. */
+  private loadLogs(input: LogDataInput): void {
     this.loadToken++;
-    if (input.config !== undefined && isTransformReady(input.config)) {
+    const merged = { ...this.config, ...input.config };
+    // a complete config is used as given, unless `auto-mapping` still has roles to fill in
+    if (input.config !== undefined && isTransformReady(input.config) && !needsInference(merged)) {
       this.mappingState.clear();
       this.accept(indexLogs(input.logs, input.config));
       return;
@@ -281,9 +299,10 @@ export class TraceVisualizerElement extends HTMLElement {
     // New logs may have another shape: infer again, around the attributes plus any partial config given.
     this.mappingState.invalidate();
     try {
-      this.accept(payloadToIndex(input.logs, { ...this.config, ...input.config }, this.mappingState));
+      this.accept(payloadToIndex(input.logs, merged, this.mappingState));
     } catch (error) {
       if (!(error instanceof MappingError)) throw error;
+      this.mappingRecovery = { token: this.loadToken, run: () => { if (!this.filters.hasExternal()) this.loadLogs(input); } };
       this.shared.setPhase('error', error.message);
     }
   }
@@ -318,14 +337,16 @@ export class TraceVisualizerElement extends HTMLElement {
 
   /** Merge programmatic configuration fields over attribute-derived defaults (`undefined` restores the attribute value). */
   set config(config: TraceVisualizerConfig) {
-    // Turning auto-mapping off and on again through the property starts over, as the attribute does.
-    if ('autoMapping' in config && config.autoMapping !== this.programmatic.autoMapping) this.mappingState.invalidate();
-    // So does a new advisor, as the `mapping-advisor` attribute does: the next load infers and asks it.
-    if ('mappingAdvisor' in config && config.mappingAdvisor !== this.programmatic.mappingAdvisor) this.mappingState.invalidate();
+    const autoChanged = 'autoMapping' in config && config.autoMapping !== this.programmatic.autoMapping;
+    const advisorChanged = 'mappingAdvisor' in config && config.mappingAdvisor !== this.programmatic.mappingAdvisor;
     for (const key of Object.keys(config) as Array<keyof TraceVisualizerConfig>) {
       if (config[key] === undefined) delete this.programmatic[key];
       else (this.programmatic as Record<string, unknown>)[key] = config[key];
     }
+    // Turning auto-mapping off and on again through the property starts over, as the attribute does;
+    // so does a new advisor, as the `mapping-advisor` attribute does.
+    if (autoChanged) this.autoMappingChanged();
+    else if (advisorChanged) this.advisorChanged();
     this.configChanged();
     if ('autoMapping' in config || TRANSFORM_KEYS.some((key) => key in config)) this.reloadAfterMappingError();
   }
@@ -511,7 +532,12 @@ export class TraceVisualizerElement extends HTMLElement {
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
     if (oldValue === newValue) return;
     // another source of logs, or inference switched on or off: the next load maps the logs again
-    if (name === 'auto-mapping' || name === 'data-url' || name === 'mapping-advisor') this.mappingState.invalidate();
+    if (name === 'auto-mapping') this.autoMappingChanged();
+    else if (name === 'mapping-advisor') this.advisorChanged();
+    else if (name === 'data-url') {
+      this.mappingState.invalidate();
+      this.mappingRecovery = null; // another dataset: what failed before is no longer the thing to load again
+    }
     if (this.connected === null) return;
     switch (name) {
       case 'theme':
@@ -535,14 +561,56 @@ export class TraceVisualizerElement extends HTMLElement {
   }
 
   /**
-   * The `data-url` logs failed for want of a mapping and the page has now changed the mapping (an
-   * attribute, `auto-mapping`, the `config` property): load them again, as the error message told the
-   * author to. Does nothing in any other state, so ordinary changes cost no fetch.
+   * `auto-mapping` changed (attribute or property). Turned off: nothing on screen is attributable to an
+   * inferred mapping any more, so `mapping` and the button go. Turned on: the next load infers.
+   */
+  private autoMappingChanged(): void {
+    if (this.config.autoMapping === true) this.mappingState.invalidate();
+    else this.mappingState.clear();
+  }
+
+  /**
+   * `mapping-advisor` changed (attribute or property): a mapping inferred for the logs on screen is put
+   * to the new advisor; in any other state the next load asks it. The question waits for a microtask and
+   * is dropped when a load starts meanwhile (a page that sets the advisor and then new logs), so the
+   * advisor is not asked about logs that are being replaced. With the advisor removed, the next load
+   * infers again, without the model's answer.
+   */
+  private advisorChanged(): void {
+    const advisor = this.config.mappingAdvisor?.trim() ?? '';
+    if (this.connected === null || this.config.autoMapping !== true || advisor === '') {
+      this.mappingState.invalidate();
+      return;
+    }
+    const token = this.loadToken;
+    queueMicrotask(() => {
+      if (token === this.loadToken && this.connected !== null && this.config.autoMapping === true) this.mappingState.reconsult();
+    });
+  }
+
+  /**
+   * The logs (`data-url` or `logData`) failed for want of a mapping and the page has now changed the
+   * mapping (an attribute, `auto-mapping`, the `config` property): load them again, as the error
+   * message told the author to. Attributes set together cost one load (it waits for a microtask).
+   * Without `auto-mapping` the reload stays armed until all 7 roles are set or something else is loaded
+   * (a filter fetch included): the message lists several attributes, which may arrive over several
+   * ticks, and each one takes effect. With it the
+   * logs are inferred around what is set and later changes apply to the next load, as for any logs
+   * on screen. Does nothing in any other state, so ordinary changes cost no fetch.
    */
   private reloadAfterMappingError(): void {
-    if (this.connected === null || this.mappingErrorToken !== this.loadToken || this.shared.state.data.phase !== 'error') return;
-    if (this.config.dataUrl === undefined || this.filters.hasExternal()) return;
-    void this.loadConfigured();
+    const armed = this.mappingRecovery;
+    if (this.connected === null || armed === null || armed.token !== this.loadToken || this.recoveryScheduled) return;
+    this.recoveryScheduled = true;
+    queueMicrotask(() => {
+      this.recoveryScheduled = false;
+      const recovery = this.mappingRecovery;
+      if (this.connected === null || recovery === null || recovery.token !== this.loadToken) return;
+      recovery.run();
+      // Without auto-mapping the reload stays armed while the message's roles are still arriving.
+      if (this.config.autoMapping !== true && !allRolesSet(this.config)) recovery.token = this.loadToken;
+      else if (this.mappingRecovery === recovery) this.mappingRecovery = null;
+    });
   }
 
   private mount(): void {
@@ -775,6 +843,7 @@ export class TraceVisualizerElement extends HTMLElement {
 
   private async loadFrom(url: string, transform: TransformConfig | undefined, fromDataUrl = false): Promise<void> {
     const token = ++this.loadToken;
+    if (!fromDataUrl) this.mappingRecovery = null;
     // Another URL can bring logs of another shape, so an inferred mapping is worked out again; only
     // reloads through filters and `fetchCallback` reuse it.
     this.mappingState.invalidate();
@@ -786,21 +855,22 @@ export class TraceVisualizerElement extends HTMLElement {
       if (token === this.loadToken) {
         // Nothing on screen comes from the previous dataset's mapping any more: no stale button, panel or `mapping`.
         this.mappingState.clear();
-        if (fromDataUrl && error instanceof MappingError) this.mappingErrorToken = token;
+        if (fromDataUrl && error instanceof MappingError) this.mappingRecovery = { token, run: () => { if (!this.filters.hasExternal()) void this.loadConfigured(); } };
         this.shared.setPhase('error', error instanceof Error ? error.message : 'Failed to load trace data');
       }
     }
   }
 
   /**
-   * The configuration to index a payload with. A complete `transform` is used as given. Raw logs
-   * without one are mapped from the element's configuration (inference with `auto-mapping`, else the
-   * message that lists the attributes to set), with whatever fields `transform` has on top. Anything
-   * else is trace data.
+   * The configuration to index a payload with. A complete `transform` is used as given (with `auto-mapping`
+   * the roles it leaves out are still inferred). Raw logs without one are mapped from the element's
+   * configuration (inference with `auto-mapping`, else the message that lists the attributes to set),
+   * with whatever fields `transform` has on top. Anything else is trace data.
    */
   private loadConfig(payload: TraceData | LogEntry[], transform: TransformConfig | undefined): TraceVisualizerConfig {
-    if (transform !== undefined && isTransformReady(transform)) return transform;
-    return Array.isArray(payload) ? { ...this.config, ...transform } : (transform ?? {});
+    const merged = Array.isArray(payload) ? { ...this.config, ...transform } : (transform ?? {});
+    if (transform !== undefined && isTransformReady(transform) && !(Array.isArray(payload) && needsInference(merged))) return transform;
+    return merged;
   }
 
   // ---------------------------------------------------------------------------

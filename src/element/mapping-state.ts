@@ -13,7 +13,7 @@
 
 import type { TransformConfig } from '../core/index.ts';
 import type { Advisor, MappingResult } from '../core/mapping/index.ts';
-import { chromeAdvisor, inferTransformConfig, inferWithAdvisor, urlAdvisor } from '../core/mapping/index.ts';
+import { chromeAdvisor, inferTransformConfig, inferWithAdvisor, MAPPING_ROLES, urlAdvisor } from '../core/mapping/index.ts';
 import type { LogEntry } from '../core/config.ts';
 import { attributeString, wasInferred } from '../shell/mapping-model.ts';
 import type { TraceVisualizerConfig } from './config.ts';
@@ -68,6 +68,25 @@ export function advisorFor(config: TraceVisualizerConfig): Advisor | undefined {
   const value = config.mappingAdvisor?.trim();
   if (config.autoMapping !== true || value === undefined || value === '') return undefined;
   return value === 'chrome' ? chromeAdvisor() : urlAdvisor(value);
+}
+
+/**
+ * Whether `auto-mapping` has something left to work out for logs: any of the roles inference decides
+ * is not set, or a `mapping-advisor` could still suggest the span kinds (none are set). Without
+ * `auto-mapping` the page's mapping is used as it is, so this is `false`.
+ */
+export function needsInference(config: TraceVisualizerConfig): boolean {
+  if (config.autoMapping !== true) return false;
+  if (!allRolesSet(config)) return true;
+  const fixed = setTransformFields(config);
+  const advisor = config.mappingAdvisor?.trim();
+  return advisor !== undefined && advisor !== '' && fixed.spanKindRules === undefined;
+}
+
+/** Whether the page set a field for each of the 7 mapping roles. */
+export function allRolesSet(config: TraceVisualizerConfig): boolean {
+  const fixed = setTransformFields(config);
+  return MAPPING_ROLES.every((role) => fixed[role] !== undefined);
 }
 
 /** The attributes (required ones only) that are not set yet. */
@@ -148,6 +167,21 @@ export class MappingState {
     this.stale = true;
     this.generation++; // an answer still on its way is for the old data
     this.cancelPending();
+  }
+
+  /**
+   * `mapping-advisor` changed: ask the new advisor about the logs on screen, around the mapping applied
+   * already, without inferring again. With no usable mapping yet this is {@link invalidate}: the next load asks.
+   */
+  reconsult(): void {
+    const applied = this.applied;
+    if (applied === null || applied.config === null || this.stale || this.refinement === undefined) {
+      this.invalidate();
+      return;
+    }
+    this.generation++; // an answer still on its way is for the old advisor
+    this.cancelPending();
+    this.consult(applied, setTransformFields(this.refinement.config()));
   }
 
   /**

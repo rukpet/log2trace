@@ -86,7 +86,7 @@ test('when nothing can be inferred the message names the missing attributes, wit
   const noise = [{ a: 1 }, { a: 1 }];
   assert.throws(() => payloadToIndex(noise, {}), /could be inferred\. Set trace-id-field, service-name-field, span-name-field, timestamp-field\./);
   assert.throws(() => payloadToIndex(noise, { autoMapping: true }), /No mapping could be inferred.* Set trace-id-field, service-name-field, span-name-field, timestamp-field/);
-  assert.throws(() => payloadToIndex([], { autoMapping: true }), /no log records/);
+  assert.equal(payloadToIndex([], { autoMapping: true }).size, 0, 'no records is an empty result, not a missing mapping');
 });
 
 test('a full mapping never infers: the result is what it was, and no mapping is applied', () => {

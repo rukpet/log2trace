@@ -271,7 +271,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
               <button type="button" class="is-active" role="tab" aria-selected="true">Setup Code</button>
             </div>
           </div>
-          <pre class="code-pre"><code data-lang="html">&lt;trace-visualizer data-url="./data/fintech-logs.json" auto-mapping&gt;&lt;/trace-visualizer&gt;
+          <pre class="code-pre"><code id="auto-map-code" data-lang="html">&lt;trace-visualizer data-url="./data/fintech-logs.json" auto-mapping&gt;&lt;/trace-visualizer&gt;
 
 &lt;script type="module"&gt;
   const viz = document.querySelector('trace-visualizer');
@@ -282,8 +282,9 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
       </div>
 
       <script type="module">
-        import { createEventConsole } from './guide.js';
+        import { createEventConsole, setCodeBlock } from './guide.js';
         const viz = document.getElementById('viz-auto-map');
+        const setupCode = document.getElementById('auto-map-code');
         const readout = document.getElementById('auto-map-readout');
         createEventConsole(document.getElementById('auto-map-event-console'), viz);
         const buttons = { './data/fintech-logs.json': 'auto-map-fintech', './logs.json': 'auto-map-legacy' };
@@ -294,6 +295,16 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
           const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
           readout.textContent = `${count(inferred, 'field')} inferred${quality ? ` · ${count(quality.spans, 'span')} · ${count(quality.traces, 'trace')}` : ''}`;
         });
+        /** The Setup Code snippet for the dataset on screen. */
+        const setupSnippet = (url) => [
+          `<trace-visualizer data-url="${url}" auto-mapping></trace-visualizer>`,
+          '',
+          '<script type="module">',
+          "  const viz = document.querySelector('trace-visualizer');",
+          "  viz.addEventListener('mapping-applied', (e) => console.log(e.detail.config, e.detail.choices));",
+          '  // viz.mapping holds the same result once the logs are loaded',
+          '<\/script>',
+        ].join('\n');
         for (const [url, id] of Object.entries(buttons)) {
           document.getElementById(id).addEventListener('click', () => {
             for (const other of Object.values(buttons)) {
@@ -303,6 +314,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
             }
             readout.textContent = 'Loading…';
             viz.setAttribute('data-url', url);
+            setCodeBlock(setupCode, setupSnippet(url), 'html');
           });
         }
       </script>

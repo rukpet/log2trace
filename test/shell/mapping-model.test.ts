@@ -27,6 +27,14 @@ test('an inferred mapping has a button; one that was all set explicitly does not
   assert.equal(wasInferred(partly), true);
 });
 
+test('span kinds a model suggested count as inferred even when every field was set by the page', () => {
+  const inferred = inferTransformConfig(fintech());
+  const everything = inferTransformConfig(fintech(), { fixed: inferred.config ?? {} });
+  assert.equal(wasInferred(everything), false);
+  const advised: MappingResult = { ...everything, spanKinds: { rules: [{ match: { component: 'http-server' }, kind: 'Server' }], reason: 'by component', source: 'model' } };
+  assert.equal(wasInferred(advised), true);
+});
+
 test('the marker shows for warnings and for an inferred choice below the confidence threshold, not for a fixed one', () => {
   const sure = withChoice(inferTransformConfig(fintech()), { confidence: 0.95 }, []);
   assert.equal(needsReview(sure), false);

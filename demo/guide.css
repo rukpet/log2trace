@@ -721,6 +721,16 @@ textarea:focus-visible {
   background-repeat: no-repeat;
 }
 
+/* Fields that are ignored (e.g. the mapping inputs while auto-mapping is on) look unavailable. */
+.ctrl-select:disabled,
+.ctrl-input:disabled {
+  color: var(--g-text-muted);
+  background-color: var(--g-bg-subtle);
+  border-color: var(--g-border-subtle);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .ctrl-select:focus,
 .ctrl-input:focus,
 .ctrl-textarea:focus {

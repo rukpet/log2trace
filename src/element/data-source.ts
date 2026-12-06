@@ -14,9 +14,9 @@ import { buildSpanIndex, type SpanIndex } from '../core/span-index.ts';
 import { transformLogs } from '../core/transform.ts';
 import { measure } from '../core/instrumentation.ts';
 import { isTransformReady, type TraceVisualizerConfig } from './config.ts';
-import { MappingError, MappingState, missingMappingMessage } from './mapping-state.ts';
+import { MappingError, MappingState, missingMappingMessage, needsInference } from './mapping-state.ts';
 
-export { MappingError, MappingState } from './mapping-state.ts';
+export { MappingError, MappingState, needsInference } from './mapping-state.ts';
 
 /** The part of `fetch` the source uses. */
 export type FetchLike = (url: string) => Promise<{ readonly ok: boolean; readonly statusText: string; json(): Promise<unknown> }>;
@@ -66,25 +66,39 @@ export async function fetchFiltered(options: FilteredFetch): Promise<TraceData |
  *
  * An array of log records without a complete mapping is either mapped by inference (`autoMapping`;
  * `mapping` remembers the result, so later loads reuse it) or refused with a message that lists the
- * attributes to set. A complete mapping never infers, and trace data is indexed as it is.
+ * attributes to set. Without `autoMapping` a complete mapping (the four required fields) is used as
+ * it is; with it, inference also fills in the roles that are not set and a `mapping-advisor` can
+ * still suggest span kinds (see {@link needsInference}), around the fields that are set. Trace data
+ * is indexed as it is. No log records give an empty index, with `autoMapping` as with a mapping.
  *
  * @throws {MappingError} For logs that have no mapping and none could be inferred, or `autoMapping` is off.
  */
 export function payloadToIndex(payload: TraceData | LogEntry[], config: TraceVisualizerConfig, mapping: MappingState = new MappingState()): SpanIndex {
-  if (isTransformReady(config)) {
+  const isLogs = Array.isArray(payload);
+  if (isTransformReady(config) && !(isLogs && needsInference(config))) {
     mapping.clear();
     return indexLogs(payload as LogEntry[], config as TransformConfig);
   }
-  if (Array.isArray(payload)) {
+  if (isLogs) {
     if (config.autoMapping !== true) {
       // Nothing on screen comes from an inferred mapping any more: no stale button or `mapping`.
       mapping.clear();
       throw new MappingError(missingMappingMessage(payload, config));
     }
+    if (payload.length === 0) {
+      // An endpoint or filter with no matching records is an empty result, not a missing mapping.
+      mapping.clear();
+      return emptyIndex();
+    }
     return indexLogs(payload, mapping.resolve(payload, config));
   }
   mapping.clear();
   return measure('buildSpanIndex', () => buildSpanIndex(payload));
+}
+
+/** The index of nothing: no spans, phase `empty` once it is in the store. */
+export function emptyIndex(): SpanIndex {
+  return buildSpanIndex({ resourceSpans: [] });
 }
 
 /** Transform raw logs with a mapping and index the spans. */

@@ -12,9 +12,9 @@ import { LOW_CONFIDENCE } from '../core/mapping/describe.ts';
 
 export { LOW_CONFIDENCE };
 
-/** Whether at least one field was worked out by inference rather than set by the page. */
+/** Whether at least one field was worked out by inference, or span kinds suggested by a model, rather than all set by the page. */
 export function wasInferred(result: MappingResult): boolean {
-  return Object.values(result.choices).some((choice) => choice.source !== 'fixed' && choice.path !== null);
+  return result.spanKinds !== undefined || Object.values(result.choices).some((choice) => choice.source !== 'fixed' && choice.path !== null);
 }
 
 /** Whether the mapping deserves a second look: there are warnings, or an inferred choice is not a sure one. */
