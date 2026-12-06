@@ -261,3 +261,23 @@ test('an answer that settled is not aborted afterwards', async () => {
   state.invalidate();
   assert.equal(signal?.aborted, false);
 });
+
+test('clear() lets go of the logs of the last load, and an answer on its way is dropped', async () => {
+  const fake = deferred();
+  const { state, changes, refined } = rig(fake.advisor);
+  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/api/mapping-advice' });
+  // `latest` is private and has no accessor; the test reads it to see that a large log array does not stay reachable.
+  const held = (): LogEntry[] => (state as unknown as { latest: LogEntry[] }).latest;
+  assert.equal(held(), fintech);
+  state.clear();
+  assert.equal(held().length, 0);
+  fake.answer(same);
+  await settled();
+  assert.equal(refined.length, 0, 'the answer for the cleared logs is not applied');
+  assert.equal(changes.at(-1)?.result, null);
+  // a second clear, with no mapping applied, releases too
+  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/api/mapping-advice' });
+  state.clear();
+  state.clear();
+  assert.equal(held().length, 0);
+});

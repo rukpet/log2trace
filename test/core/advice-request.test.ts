@@ -131,3 +131,55 @@ test('privacy: personal and secret values never leave, even when they repeat; da
   // the mapping fields still carry their categories
   assert.ok(sent.includes('"login"') && sent.includes('"auth"'));
 });
+
+test('privacy: a field excluded from the request is not named by the draft, its reasons or its warnings', async () => {
+  const logs = sensitiveLogs();
+  const hidden = 'byUser.alice_smith@corp_com';
+  const inferred = inferTransformConfig(logs);
+  assert.ok(inferred.config !== null);
+  // The heuristic would not pick this field on its own, so the result is built by hand with the field in the draft.
+  const choices = { ...inferred.choices };
+  choices.statusCodeField = { path: hidden, confidence: 0.9, reason: `'${hidden}' is zero when the call worked`, alternatives: [], source: 'heuristic' };
+  choices.spanGroupFields = { path: ['service', hidden], confidence: 0.8, reason: 'service and operation', alternatives: [], source: 'heuristic' };
+  choices.spanNameField = { ...choices.spanNameField, reason: 'varies like alice_smith@corp_com does within a trace' };
+  const heuristic = {
+    ...inferred,
+    choices,
+    config: { ...inferred.config, statusCodeField: hidden, spanGroupFields: ['service', hidden] },
+    warnings: [...inferred.warnings, `status-code-field '${hidden}' marks no span as an error`, 'a warning that names no field'],
+  };
+
+  const data = profileData(logs);
+  const request = buildAdvisorRequest(data, heuristic, false);
+  const sent = JSON.stringify(request);
+  for (const secret of [hidden, 'alice_smith@corp_com', 'alice_smith']) assert.ok(!sent.includes(secret), `sent: ${secret}`);
+  assert.ok(request.prompt.includes('a warning that names no field'), 'harmless warnings stay');
+  const draft = request.profile.draft;
+  assert.equal(draft.config.statusCodeField, null);
+  assert.equal(draft.config.spanGroupFields, null);
+  assert.ok(draft.roles.statusCodeField.reason.includes('not shared'));
+  assert.ok(draft.roles.spanNameField.reason.includes('not shared'));
+  assert.equal(draft.config.traceIdField, heuristic.choices.traceIdField.path, 'the other roles are as they were');
+
+  // The model sees null, and a null answer must not remove the heuristic's real choice.
+  let asked = '';
+  const merged = await inferWithAdvisor(logs, (req) => {
+    asked = JSON.stringify(req);
+    return Promise.resolve({ statusCodeField: null, spanGroupFields: null, reasons: { statusCodeField: 'none fits' } });
+  }, { heuristic });
+  assert.ok(!asked.includes('alice_smith'));
+  assert.equal(merged.choices.statusCodeField.path, hidden);
+  assert.equal(merged.choices.statusCodeField.source, 'heuristic');
+  assert.deepEqual(merged.choices.spanGroupFields.path, ['service', hidden]);
+  assert.equal(merged.config?.statusCodeField, hidden);
+  assert.ok(!merged.warnings.some((w) => w.includes('rejected')), merged.warnings.join('|'));
+});
+
+test('privacy: only paths that hold data are hidden; a fixed plain name and the reasons around it are sent as they are', () => {
+  // `span` is not in the fintech logs, so it is not in the field list, but it is a name, not data.
+  const heuristic = inferTransformConfig(fintech, { fixed: { spanNameField: 'span' } });
+  const { draft } = buildAdvisorRequest(profileData(fintech), heuristic, false).profile;
+  assert.equal(draft.config.spanNameField, 'span');
+  for (const role of MAPPING_ROLES) assert.equal(draft.roles[role].reason, heuristic.choices[role].reason, role);
+  assert.deepEqual(draft.warnings, heuristic.warnings);
+});

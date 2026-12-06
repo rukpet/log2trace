@@ -1005,6 +1005,7 @@
 
     if (staticLogs) {
       const logs = await staticLogs.load();
+      if (generation !== loadGeneration) return; // a newer load started meanwhile
       populateFieldSuggestions(logs);
       const t0 = performance.now();
       viz.logData = { logs, config: isAutoMapping() ? undefined : readTransformConfigFromInputs() };
@@ -1012,21 +1013,25 @@
       syncShellAndCarriers();
     } else if (source === 'edge') {
       const data = await loadEdgeAuthTrace();
+      if (generation !== loadGeneration) return; // a newer load started meanwhile
       const t0 = performance.now();
       viz.traceData = data;
       updateMetricsStrip(performance.now() - t0);
     } else if (source === 'ai') {
       const data = await loadAiSearchTrace();
+      if (generation !== loadGeneration) return; // a newer load started meanwhile
       const t0 = performance.now();
       viz.traceData = data;
       updateMetricsStrip(performance.now() - t0);
     } else if (source === 'incident') {
       const data = await loadIncidentCascade();
+      if (generation !== loadGeneration) return; // a newer load started meanwhile
       const t0 = performance.now();
       viz.traceData = data;
       updateMetricsStrip(performance.now() - t0);
     } else if (source === 'worker-pool') {
       const data = await loadWorkerPoolTrace();
+      if (generation !== loadGeneration) return; // a newer load started meanwhile
       const t0 = performance.now();
       viz.traceData = data;
       updateMetricsStrip(performance.now() - t0);

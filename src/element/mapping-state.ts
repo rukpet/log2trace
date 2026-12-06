@@ -164,6 +164,7 @@ export class MappingState {
     this.stale = false;
     this.generation++;
     this.cancelPending();
+    this.latest = []; // the raw logs of the last load are not kept alive by the state
     if (this.applied === null) return;
     this.applied = null;
     this.key = '';

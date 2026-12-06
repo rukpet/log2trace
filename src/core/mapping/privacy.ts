@@ -65,9 +65,14 @@ function sensitiveValue(value: string): boolean {
     && (i !== SENSITIVE_VALUE.length - 1 || (/\d/.test(value) && /[A-Za-z]/.test(value))));
 }
 
-/** A path segment that is data rather than a name (`byUser.alice@corp`, `secret_sk-live-…`): the field is not described at all. */
+/** The segments of a path that are data rather than names (`alice@corp` in `byUser.alice@corp`, `secret_sk-live-…`). */
+export function dataSegments(path: string): string[] {
+  return path.split('.').filter((segment) => sensitiveValue(segment) || /\d{6,}/.test(segment));
+}
+
+/** A path with a data segment: the field is not described at all, and its path is not sent anywhere. */
 export function dataLikePath(path: string): boolean {
-  return path.split('.').some((segment) => sensitiveValue(segment) || /\d{6,}/.test(segment));
+  return dataSegments(path).length > 0;
 }
 
 /**

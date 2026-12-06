@@ -10,6 +10,7 @@ import type { SpanKindRule, TransformConfig } from '../config.ts';
 import { getField, tryParseTimestampNano } from '../transform.ts';
 import { runTrial, trialRecords, type Trial } from './assess.ts';
 import { proposalFor, reasonFor } from './answer.ts';
+import { dataLikePath } from './privacy.ts';
 import { sampleIndices, type Column, type ProfileData } from './profile.ts';
 import { MAPPING_ROLES, type MappingResult, type MappingRole } from './types.ts';
 import {
@@ -123,6 +124,9 @@ export function validate(
       continue;
     }
     const { value } = proposal;
+    // The draft showed this role as null because its field holds data and is not shared (`request.ts` hides
+    // a role on the same test). A null answer only echoes that: it is not a decision to drop the field.
+    if (value === null && pathsOf(kept).some(dataLikePath)) continue;
     const reason = reasonFor(answer, role);
     if (sameValue(kept, value)) {
       accepted.set(role, { value, reason });
@@ -182,7 +186,9 @@ export function validate(
     // Nothing to compare with: the answer must make a complete mapping that builds spans.
     let candidate: TransformConfig = { ...options.fixed } as TransformConfig;
     for (const role of MAPPING_ROLES) {
-      const value = proposals.has(role) ? proposals.get(role) : accepted.get(role)?.value;
+      // A field the model could not see (it holds data) stays as the heuristic chose it: the model cannot name it.
+      const hidden = pathsOf(heuristicValue(role)).some(dataLikePath) ? heuristicValue(role) : undefined;
+      const value = proposals.has(role) ? proposals.get(role) : accepted.get(role)?.value ?? hidden;
       if (value !== undefined && options.fixed[role] === undefined) candidate = withRole(candidate, role, value);
     }
     const complete = [...REQUIRED_ROLES].every((role) => typeof candidate[role as 'traceIdField'] === 'string');
