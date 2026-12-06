@@ -86,4 +86,13 @@ test('span name: a host the service determines does not win over the action, alt
   const result = infer(hostPerServiceLogs() as never);
   assert.equal(result.config?.traceIdField, 'text.Key');
   assert.equal(result.config?.spanNameField, 'text.Action');
+  // The same with action names that every service shares.
+  const shared = hostPerServiceLogs({ actions: (service) => (service === 'Gateway' ? ['Receive', 'Respond'] : ['Start', 'Done']) });
+  assert.equal(infer(shared as never).config?.spanNameField, 'text.Action');
+});
+
+test('span name: one operation per service stays the name next to a load-balanced host', () => {
+  // The host splits every service in two and adds roots; it has no name hint, so the operation stays.
+  const logs = hostPerServiceLogs({ actions: (service) => [`${service}Op`], perAction: 3, host: (service, k) => `srv-${service.toLowerCase()}-0${1 + (k % 2)}` });
+  assert.equal(infer(logs as never).config?.spanNameField, 'text.Action');
 });

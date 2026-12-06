@@ -18,14 +18,12 @@ import { linkWeakness, rootShare, type Trialer } from './trials.ts';
 const MAX_NAME_TRIALS = 6;
 
 /**
- * A name the service determines (a host per service, a near-constant) gives one span per service, and a
- * coarser grouping always links at least as well in a trial. A name that splits services is preferred
- * unless it links this many times worse.
+ * A name the service determines gives one span per service, and when a finer name adds roots the coarser
+ * one wins the trial. By its values that name may be the operation (one per service) or a copy of the
+ * service (its host, a near-constant); only the field name tells. So a finer name whose field name says
+ * "operation" more strongly is preferred, unless it links this many times worse.
  */
 const COARSE_ADVANTAGE = 2;
-
-/** Share of records whose service the preferred name tells (the most common service for that name). */
-const NAME_TELLS_SERVICE = 0.6;
 
 interface Trialled {
   readonly candidate: NameCandidate;
@@ -104,16 +102,16 @@ export function chooseSpanName(
 }
 
 /**
- * When the best trial is a name the service determines, move the best name that splits services in front
- * of it if it links at most `COARSE_ADVANTAGE` times worse (see there). Sorts `trialled` in place.
+ * When the best trial is a name the service determines, move the best name that splits services and has a
+ * stronger name hint in front of it, if it links at most `COARSE_ADVANTAGE` times worse (see there).
+ * Sorts `trialled` in place.
  */
 function preferSplittingName(trialled: Trialled[], serviceKeys: readonly (string | undefined)[], records: readonly object[]): void {
   const top = trialled[0];
   const splits = (t: Trialled): boolean => determinedShare(serviceKeys, keysOf(records, t.candidate.path)) < DETERMINED;
   if (top === undefined || splits(top)) return;
-  // An operation belongs to a service, so its name mostly tells the service; a random pod or worker does not.
-  const names = (t: Trialled): boolean => splits(t) && determinedShare(keysOf(records, t.candidate.path), serviceKeys) >= NAME_TELLS_SERVICE;
-  const index = trialled.findIndex(names);
+  // A host, an account or a pod has no name hint; `action` or `operation` has.
+  const index = trialled.findIndex((t) => t.candidate.hint > top.candidate.hint && splits(t));
   if (index < 0 || trialled[index].objective > COARSE_ADVANTAGE * top.objective) return;
   trialled.unshift(...trialled.splice(index, 1));
 }

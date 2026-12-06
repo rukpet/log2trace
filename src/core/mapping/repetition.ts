@@ -99,7 +99,8 @@ function headOf(ctx: Context): readonly object[] {
  */
 export function isOneTree(ctx: Context, config: TransformConfig): boolean {
   const trees = treesOf(headOf(ctx), config);
-  // A stray record or two of another shape adds a root; only a trace that is mostly roots is no tree.
+  // Records of another shape or with a missing caller add roots: a trace with loose ends is still one
+  // transaction. Only a trace that is mostly roots has no tree in it.
   return trees.roots <= 1 || trees.roots < NO_TREE_ROOTS * trees.spans;
 }
 

@@ -117,22 +117,34 @@ export function bigTransactionDataset(records: number): Dataset {
   return { name: 'big-transaction', logs, config: first.config };
 }
 
+/** How the records of `hostPerServiceLogs` vary. */
+export interface HostPerServiceShape {
+  /** Actions of a service; by default the root logs two and every other service two of its own. */
+  readonly actions?: (service: string) => string[];
+  /** Records per action and round. */
+  readonly perAction?: number;
+  /** Host of a record; by default one per service. */
+  readonly host?: (service: string, k: number) => string;
+}
+
 /**
- * One transaction in 48 records where every service runs on its own host and the root service logs two
- * actions. Reference: trace `text.Key`, service `text.Service`, name `text.Action`, lookup `text.Caller`.
+ * One transaction where every service runs on its own host and the root service logs two actions (48
+ * records by default). Reference: trace `text.Key`, service `text.Service`, name `text.Action`, lookup `text.Caller`.
  */
-export function hostPerServiceLogs(): Record<string, unknown>[] {
+export function hostPerServiceLogs(shape: HostPerServiceShape = {}): Record<string, unknown>[] {
   const services = ['Gateway', 'Orders', 'Billing', 'Stock', 'Mailer', 'Ledger', 'Audit', 'Search'];
   const caller: Record<string, string> = { Orders: 'Gateway', Billing: 'Orders', Stock: 'Orders', Mailer: 'Billing', Ledger: 'Billing', Audit: 'Gateway', Search: 'Gateway' };
-  const actions: Record<string, string[]> = { Gateway: ['Receive', 'Respond'] };
-  for (const service of services.slice(1)) actions[service] = [`${service}Start`, `${service}Done`];
+  const actionsOf = shape.actions ?? ((service: string) => (service === 'Gateway' ? ['Receive', 'Respond'] : [`${service}Start`, `${service}Done`]));
+  const hostOf = shape.host ?? ((service: string) => `srv-${service.toLowerCase()}-01`);
   const logs: Record<string, unknown>[] = [];
   let time = Date.UTC(2026, 0, 5, 10);
   for (let round = 0; round < 3; round++) {
     for (const service of services) {
-      for (const action of actions[service]) {
-        time += 7 + ((round * 13 + service.length) % 11);
-        logs.push({ text: { Key: '7Hq2ZpX9cLw4RtB8nVe3Ka', Service: service, Action: action, Host: `srv-${service.toLowerCase()}-01`, Caller: caller[service] ?? '', At: new Date(time).toISOString() } });
+      for (const action of actionsOf(service)) {
+        for (let k = 0; k < (shape.perAction ?? 1); k++) {
+          time += 7 + ((round * 13 + service.length + k * 5) % 11);
+          logs.push({ text: { Key: '7Hq2ZpX9cLw4RtB8nVe3Ka', Service: service, Action: action, Host: hostOf(service, k), Caller: caller[service] ?? '', At: new Date(time).toISOString() } });
+        }
       }
     }
   }
