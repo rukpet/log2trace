@@ -10,8 +10,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getField, inferTransformConfig, transformLogs } from '../../src/core/index.ts';
-import type { LogEntry, MappingResult, TransformConfig } from '../../src/core/index.ts';
+import { getField, transformLogs } from '../../src/core/index.ts';
+import type { LogEntry, TransformConfig } from '../../src/core/index.ts';
+import { inferTransformConfig } from '../../src/core/mapping/index.ts';
+import type { MappingResult } from '../../src/core/mapping/index.ts';
 import {
   ROLES, bestellungDataset, decoyVariant, dottedKeysVariant, epochVariant, fintechDataset, fintechHttpOnly,
   fintechOkErrorText, flatDataset, flatHttpOnly, innerDottedVariant, logsHttpOnly, logsJsonDataset, mixedDottedVariant,

@@ -8,7 +8,9 @@
  * Headless: no DOM, no browser globals at import time.
  */
 
-import type { Advisor, AdvisorRequest } from './advice.ts';
+import type { Advisor, AdvisorRequest, AdvisorSignal } from './advice.ts';
+
+const CANCELLED = 'the request was cancelled';
 
 /** The part of a `fetch` response that {@link urlAdvisor} reads. */
 export interface AdvisorResponse {
@@ -59,15 +61,22 @@ function excerpt(text: string): string {
  * @param options - `fetchImpl` (default `globalThis.fetch`) and `timeoutMs`.
  */
 export function urlAdvisor(url: string, options: UrlAdvisorOptions = {}): Advisor {
-  return async (request: AdvisorRequest): Promise<unknown> => {
+  return async (request: AdvisorRequest, signal?: AdvisorSignal): Promise<unknown> => {
     const fetchImpl = options.fetchImpl ?? (Reflect.get(globalThis, 'fetch') as AdvisorFetch | undefined);
     if (fetchImpl === undefined) throw new Error('fetch is not available here');
+    if (signal?.aborted === true) throw new Error(CANCELLED);
     const Controller = Reflect.get(globalThis, 'AbortController') as (new () => AbortControllerLike) | undefined;
     const setTimer = Reflect.get(globalThis, 'setTimeout') as ((fn: () => void, ms: number) => unknown) | undefined;
     const clearTimer = Reflect.get(globalThis, 'clearTimeout') as ((id: unknown) => void) | undefined;
     const controller = Controller === undefined ? undefined : new Controller();
     const timeoutMs = options.timeoutMs ?? DEFAULT_URL_TIMEOUT_MS;
-    const timer = controller !== undefined && setTimer !== undefined ? setTimer(() => controller.abort(), timeoutMs) : undefined;
+    let timedOut = false;
+    const timer = controller !== undefined && setTimer !== undefined
+      ? setTimer(() => { timedOut = true; controller.abort(); }, timeoutMs)
+      : undefined;
+    // the caller no longer wants the answer: the request is aborted, so the endpoint can stop too
+    const onAbort = (): void => controller?.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
       const response = await fetchImpl(url, {
         method: 'POST',
@@ -87,11 +96,13 @@ export function urlAdvisor(url: string, options: UrlAdvisorOptions = {}): Adviso
       }
     } catch (error) {
       if (controller !== undefined && error instanceof Error && error.name === 'AbortError') {
-        throw new Error(`the advisor did not answer within ${Math.round(timeoutMs / 1000)} seconds`);
+        if (timedOut) throw new Error(`the advisor did not answer within ${Math.round(timeoutMs / 1000)} seconds`);
+        throw new Error(CANCELLED);
       }
       throw error;
     } finally {
       if (timer !== undefined) clearTimer?.(timer);
+      signal?.removeEventListener('abort', onAbort);
     }
   };
 }
@@ -104,7 +115,7 @@ export function urlAdvisor(url: string, options: UrlAdvisorOptions = {}): Adviso
 interface LanguageModelSession {
   readonly inputQuota?: number;
   measureInputUsage?(input: string): Promise<number>;
-  prompt(input: string, options?: { responseConstraint?: object }): Promise<string>;
+  prompt(input: string, options?: { responseConstraint?: object; signal?: AdvisorSignal }): Promise<string>;
   destroy?(): void;
 }
 
@@ -128,17 +139,27 @@ const SESSION_OPTIONS = { expectedInputs: LANGUAGES, expectedOutputs: LANGUAGES 
  * heuristic.
  */
 export function chromeAdvisor(): Advisor {
-  return async (request: AdvisorRequest): Promise<unknown> => {
+  return async (request: AdvisorRequest, signal?: AdvisorSignal): Promise<unknown> => {
     const api = Reflect.get(globalThis, 'LanguageModel') as LanguageModelApi | undefined;
     if (api === undefined || typeof api.availability !== 'function' || typeof api.create !== 'function') {
       throw new Error('the built-in Chrome model is not available here (no LanguageModel; it needs a recent desktop Chrome with the Prompt API enabled)');
     }
+    const stopIfCancelled = (): void => {
+      if (signal?.aborted === true) throw new Error(CANCELLED);
+    };
+    stopIfCancelled();
     const availability = await api.availability(SESSION_OPTIONS);
     if (availability === 'unavailable') {
       throw new Error('the built-in Chrome model is unavailable on this device');
     }
-    const session = await api.create(SESSION_OPTIONS);
+    stopIfCancelled();
+    const signalled = signal === undefined ? {} : { signal };
+    const session = await api.create({ ...SESSION_OPTIONS, ...signalled });
+    // an answer nobody waits for any more frees the model
+    const destroy = (): void => session.destroy?.();
+    signal?.addEventListener('abort', destroy, { once: true });
     try {
+      stopIfCancelled();
       if (typeof session.inputQuota === 'number' && typeof session.measureInputUsage === 'function') {
         const usage = await session.measureInputUsage(request.prompt);
         if (usage > session.inputQuota) {
@@ -146,14 +167,16 @@ export function chromeAdvisor(): Advisor {
         }
       }
       try {
-        return await session.prompt(request.prompt, { responseConstraint: request.schema });
+        return await session.prompt(request.prompt, { responseConstraint: request.schema, ...signalled });
       } catch (error) {
         // A browser that cannot compile the schema says so; ask again without it and read the text.
         const name = error instanceof Error ? error.name : '';
         if (name !== 'SyntaxError' && name !== 'NotSupportedError') throw error;
-        return await session.prompt(request.prompt);
+        stopIfCancelled();
+        return await (signal === undefined ? session.prompt(request.prompt) : session.prompt(request.prompt, { signal }));
       }
     } finally {
+      signal?.removeEventListener('abort', destroy);
       session.destroy?.();
     }
   };

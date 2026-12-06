@@ -241,8 +241,8 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
       <h3 id="auto-mapping">Automatic Mapping (<code>auto-mapping</code>)</h3>
       <p class="doc-prose">
         Leave the field attributes out and add <code>auto-mapping</code>: the element works out the mapping from the values in the logs
-        and draws the trace at once. Click <strong>Mapping</strong> in the toolbar to see which field it chose for each role, how sure it is
-        and why, and copy the result as attributes. Attributes you do set always win; without <code>auto-mapping</code>, logs without a mapping
+        and draws the trace at once. Click <strong>Mapping</strong> in the toolbar to see, for each role, the field it chose, who chose it
+        (inferred, suggested by a model, or set explicitly) and why, and copy the result as attributes. Attributes you do set always win; without <code>auto-mapping</code>, logs without a mapping
         show a message with the attributes to copy instead.
       </p>
 

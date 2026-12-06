@@ -8,10 +8,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { transformLogs, buildSpanIndex, type LogEntry, type TransformConfig } from '../../src/core/index.ts';
 import {
-  MAPPING_ROLES, describeMapping, inferTransformConfig, inferWithAdvisor, urlAdvisor, chromeAdvisor, transformLogs, buildSpanIndex,
-  type Advisor, type AdvisorRequest, type LogEntry, type MappingResult, type TransformConfig,
-} from '../../src/core/index.ts';
+  MAPPING_ROLES, describeMapping, inferTransformConfig, inferWithAdvisor, urlAdvisor, chromeAdvisor,
+  type Advisor, type AdvisorRequest, type MappingResult,
+} from '../../src/core/mapping/index.ts';
 import { buildAdvisorRequest, isWorseTrial, maskValue, parseAdvice } from '../../src/core/mapping/advice.ts';
 import { profileData } from '../../src/core/mapping/profile.ts';
 import { SpanKind } from '../../src/core/otel/trace.ts';
@@ -513,6 +514,104 @@ test('chromeAdvisor says why when the model is missing, unavailable, too small o
     if (original === undefined) Reflect.deleteProperty(globalThis, 'LanguageModel');
     else Reflect.set(globalThis, 'LanguageModel', original);
   }
+});
+
+test('urlAdvisor aborts its request when the signal aborts, and says it was cancelled rather than slow', async () => {
+  const request = buildAdvisorRequest(profileData(fintech), inferTransformConfig(fintech), false);
+  let seen: AbortSignal | undefined;
+  const advisor = urlAdvisor('/x', {
+    fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+      seen = init.signal as AbortSignal;
+      seen.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    }),
+  });
+  const controller = new AbortController();
+  const asked = advisor(request, controller.signal);
+  const rejected = assert.rejects(asked, /the request was cancelled/);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(seen?.aborted, false);
+  controller.abort();
+  await rejected;
+  assert.equal(seen?.aborted, true, 'the fetch itself was aborted');
+
+  // already cancelled: nothing is sent
+  let sent = 0;
+  const idle = urlAdvisor('/x', { fetchImpl: () => { sent++; return Promise.reject(new Error('no')); } });
+  await assert.rejects(idle(request, controller.signal), /cancelled/);
+  assert.equal(sent, 0);
+});
+
+test('chromeAdvisor passes the signal to the model and destroys the session when it aborts', async () => {
+  const request = buildAdvisorRequest(profileData(fintech), inferTransformConfig(fintech), false);
+  const original = Reflect.get(globalThis, 'LanguageModel') as unknown;
+  const controller = new AbortController();
+  const seen: { create?: unknown; prompt?: unknown } = {};
+  let destroyed = 0;
+  Reflect.set(globalThis, 'LanguageModel', {
+    availability: () => Promise.resolve('available'),
+    create: (options: unknown) => {
+      seen.create = options;
+      return Promise.resolve({
+        prompt: (_prompt: string, options: { signal: AbortSignal }) => {
+          seen.prompt = options;
+          // never answers, but stops when the signal aborts, as Chrome does
+          return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted by the signal'))));
+        },
+        destroy: () => { destroyed++; },
+      });
+    },
+  });
+  try {
+    const asked = chromeAdvisor()(request, controller.signal);
+    const rejected = assert.rejects(asked, /aborted by the signal/);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal((seen.create as { signal?: unknown }).signal, controller.signal);
+    assert.equal((seen.prompt as { signal?: unknown }).signal, controller.signal);
+    assert.equal(destroyed, 0);
+    controller.abort();
+    assert.equal(destroyed, 1, 'the session is destroyed as soon as the signal aborts');
+    await rejected;
+
+    // cancelled before it started: the model is not touched
+    let created = 0;
+    Reflect.set(globalThis, 'LanguageModel', { availability: () => Promise.resolve('available'), create: () => { created++; return Promise.reject(new Error('no')); } });
+    await assert.rejects(chromeAdvisor()(request, controller.signal), /cancelled/);
+    assert.equal(created, 0);
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(globalThis, 'LanguageModel');
+    else Reflect.set(globalThis, 'LanguageModel', original);
+  }
+});
+
+test('inferWithAdvisor gives the advisor a signal, aborts it on cancel and on timeout, and keeps the heuristic', async () => {
+  const heuristic = inferTransformConfig(fintech);
+  const signals: Array<AbortSignal | undefined> = [];
+  const hanging: Advisor = (_request, signal) => {
+    signals.push(signal as AbortSignal | undefined);
+    return new Promise(() => undefined); // ignores the signal
+  };
+
+  // cancelled while the advisor is working: returns at once, without waiting for it
+  const controller = new AbortController();
+  const pending = inferWithAdvisor(fintech, hanging, { timeoutMs: 60_000, signal: controller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(signals[0]?.aborted, false);
+  controller.abort();
+  const cancelled = await pending;
+  assert.equal(signals[0]?.aborted, true, 'the advisor is told to stop');
+  assert.deepEqual(cancelled.config, heuristic.config);
+  assert.match(cancelled.warnings[cancelled.warnings.length - 1], /the request was cancelled/);
+  assert.match(cancelled.advisorError ?? '', /cancelled/);
+
+  // too slow: the same abort, with the timeout message (and no timer is left running)
+  const slow = await inferWithAdvisor(fintech, hanging, { timeoutMs: 20 });
+  assert.equal(signals[1]?.aborted, true);
+  assert.match(slow.warnings[slow.warnings.length - 1], /no answer within/);
+
+  // cancelled before it started: the advisor is not asked
+  const before = await inferWithAdvisor(fintech, hanging, { signal: controller.signal });
+  assert.equal(signals.length, 2);
+  assert.match(before.warnings[before.warnings.length - 1], /not asked: the request was cancelled/);
 });
 
 // ---------------------------------------------------------------------------

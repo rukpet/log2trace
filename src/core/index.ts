@@ -2,16 +2,17 @@
  * log2trace-ui/core: the headless half of the library.
  *
  * Everything that works on trace data without drawing it: turning log records
- * into OTel spans (and working out how, from the records themselves), indexing
- * spans, filtering, the shared view state (store and selectors) and the text a UI
- * shows about a span. Nothing here touches the DOM
- * or any browser global, so it loads in Node, in a Worker and in a test.
+ * into OTel spans, indexing spans, filtering, the shared view state (store and
+ * selectors) and the text a UI shows about a span. Nothing here touches the DOM
+ * or any browser global, so it loads in Node, in a Worker and in a test. Working out
+ * the mapping of logs to spans from the records themselves is the separate
+ * `log2trace-ui/mapping` entry, so it is not in this bundle.
  *
  * ```ts
  * import { transformLogs, buildSpanIndex, matchSpans } from 'log2trace-ui/core';
  * ```
  *
- * The package root re-exports all of this next to the `<trace-visualizer>` element.
+ * The package root re-exports all of this, and the mapping entry, next to the `<trace-visualizer>` element.
  *
  * @module log2trace-ui/core
  */
@@ -43,19 +44,6 @@ export { Slice, touches, API_ORIGIN, MIXED_ORIGIN } from './state.ts';
 export type { TraceState, Target, ChangeSet, Origin, DataPhase, TimeWindow } from './state.ts';
 export { defineSelector, matchSummary, selectedSpan, hoveredSpan } from './selectors.ts';
 export type { Selector, MatchSummary } from './selectors.ts';
-
-// Inferring a mapping from the logs
-export { inferTransformConfig, MAPPING_ROLES } from './mapping/infer.ts';
-export type { MappingRole, MappingSource, MappingAlternative, MappingChoice, MappingResult, InferOptions } from './mapping/infer.ts';
-export { profileLogs } from './mapping/profile.ts';
-export type { LogProfile, FieldProfile, FieldType, SubsetRelation, TimeFormat, TimeResolution } from './mapping/profile.ts';
-export { assessMapping } from './mapping/assess.ts';
-export type { MappingQuality, MappingAssessment } from './mapping/assess.ts';
-export { describeMapping, mappingToAttributes } from './mapping/describe.ts';
-export { inferWithAdvisor } from './mapping/advice.ts';
-export type { Advisor, AdvisedMapping, AdvisorRequest, AdvisorProfile, AdvisorField, AdvisorDraftRole, AdvisorKindSuggestion, AdvisorOptions } from './mapping/advice.ts';
-export { urlAdvisor, chromeAdvisor } from './mapping/advisors.ts';
-export type { UrlAdvisorOptions, AdvisorFetch, AdvisorResponse } from './mapping/advisors.ts';
 
 // What to show about a span
 export { describeSpan } from './describe.ts';

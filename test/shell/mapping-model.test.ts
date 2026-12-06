@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inferTransformConfig, type MappingResult } from '../../src/core/index.ts';
+import { inferTransformConfig, type MappingResult } from '../../src/core/mapping/index.ts';
 import type { LogEntry, SpanKindRule } from '../../src/core/config.ts';
 import { attributeString, copyableMapping, LOW_CONFIDENCE, mappingButtonLabel, needsReview, spanKindRuleMarkup, wasInferred } from '../../src/shell/mapping-model.ts';
 import { readConfig, type AttributeSource } from '../../src/element/config.ts';
@@ -41,19 +41,28 @@ test('the marker shows for warnings and for an inferred choice below the confide
   assert.equal(needsReview({ ...sure, warnings: ['status-code-field would mark 100% of spans as errors'] }), true);
 });
 
-test('copying carries the span kind rules a model suggested as <span-kind-rule> elements, and only those', () => {
+test('copying gives the attributes alone, or a whole element when a model suggested span kind rules', () => {
   const heuristic = inferTransformConfig(fintech());
   assert.ok(heuristic.config !== null);
-  assert.equal(copyableMapping(heuristic), attributeString(heuristic.config));
+  assert.deepEqual(copyableMapping(heuristic), { text: attributeString(heuristic.config), label: 'Mapping attributes' });
   assert.deepEqual(spanKindRuleMarkup(heuristic), []);
 
   const rules: SpanKindRule[] = [{ match: { component: 'http-server' }, kind: 'Server' }, { match: { 'a"b': 'x&y' }, kind: 'Client' }];
   const suggested: MappingResult = { ...heuristic, config: { ...heuristic.config, spanKindRules: rules }, spanKinds: { rules, reason: 'protocol roles', source: 'model' } };
-  const lines = copyableMapping(suggested).split('\n');
-  assert.equal(lines.length, 3);
-  assert.equal(lines[1], '<span-kind-rule match-field="component" match-value="http-server" kind="Server"></span-kind-rule>');
-  assert.equal(lines[2], '<span-kind-rule match-field="a&quot;b" match-value="x&amp;y" kind="Client"></span-kind-rule>');
-  assert.equal(copyableMapping({ ...heuristic, config: null }), '');
+  const copy = copyableMapping(suggested);
+  assert.equal(copy.label, 'Mapping element');
+  // the rules are children, so the text is the whole element: attributes in the opening tag, rules inside
+  const lines = copy.text.split('\n');
+  assert.equal(lines[0], '<trace-visualizer');
+  assert.ok(lines.at(-1) === '</trace-visualizer>');
+  const close = lines.findIndex((line) => line.endsWith('>') && !line.includes('<'));
+  assert.ok(close > 1, 'the opening tag ends after the attributes');
+  assert.ok(lines.slice(1, close + 1).every((line) => /^ {2}[a-z-]+="[^"]*"( [a-z-]+="[^"]*")*>?$/.test(line)), 'only attributes in the opening tag');
+  assert.deepEqual(lines.slice(close + 1, -1), [
+    '  <span-kind-rule match-field="component" match-value="http-server" kind="Server"></span-kind-rule>',
+    '  <span-kind-rule match-field="a&quot;b" match-value="x&amp;y" kind="Client"></span-kind-rule>',
+  ]);
+  assert.deepEqual(copyableMapping({ ...heuristic, config: null }), { text: '', label: 'Mapping attributes' });
 });
 
 test('the attributes are written as HTML, escaped, and read back by the element to the same config', () => {

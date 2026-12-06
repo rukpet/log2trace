@@ -106,6 +106,14 @@ export interface TraceStore {
    */
   subscribe(listener: (change: ChangeSet) => void, slices?: number): () => void;
 
+  /**
+   * Be called, at once, when {@link setSelection} is asked to select what is selected already (a
+   * non-empty selection). That changes nothing in the state, so no {@link subscribe} listener hears of it.
+   *
+   * @returns A function that unsubscribes.
+   */
+  onReselect(listener: (origin: Origin) => void): () => void;
+
   /** Deliver pending notifications now instead of waiting for the scheduler. */
   flushSync(): void;
 }
@@ -138,6 +146,7 @@ function hasChildren(index: SpanIndex, row: number): boolean {
 export function createTraceStore(options: TraceStoreOptions = {}): TraceStore {
   const schedule = options.schedule ?? scheduleMicrotask;
   const subscribers: Subscriber[] = [];
+  const reselectListeners: Array<(origin: Origin) => void> = [];
   const memo = new WeakMap<object, { stamp: number; value: unknown }>();
   const stamps = new Array<number>(SLICE_BITS).fill(0);
   let clock = 0;
@@ -303,7 +312,10 @@ export function createTraceStore(options: TraceStoreOptions = {}): TraceStore {
 
     setSelection(ids, options) {
       const selection = makeTarget(ids, options);
-      if (sameTarget(state.selection, selection)) return;
+      if (sameTarget(state.selection, selection)) {
+        if (selection.primary !== null) for (const listener of reselectListeners.slice()) listener(selection.origin);
+        return;
+      }
       commit({ ...state, selection }, Slice.Selection, selection.origin);
     },
 
@@ -415,6 +427,14 @@ export function createTraceStore(options: TraceStoreOptions = {}): TraceStore {
       return () => {
         const at = subscribers.indexOf(subscriber);
         if (at >= 0) subscribers.splice(at, 1);
+      };
+    },
+
+    onReselect(listener) {
+      reselectListeners.push(listener);
+      return () => {
+        const at = reselectListeners.indexOf(listener);
+        if (at >= 0) reselectListeners.splice(at, 1);
       };
     },
 

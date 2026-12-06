@@ -108,7 +108,7 @@ The heuristic mapping needs no network and no model. If you want a second opinio
 * `mapping-advisor` counts only together with `auto-mapping`. The value `chrome` uses the Prompt API (`LanguageModel`) of a recent desktop Chrome; any other value is a URL.
 * The trace from the heuristic is shown first. When the answer arrives, it is checked and, if it changes the mapping, the trace is rebuilt, the panel shows the source `model`, and `mapping-applied` fires again with `source: "model"`. Every answer that is handled also fires `mapping-advised` with `detail: { changed, source, config, choices, warnings, error? }`: `changed` tells whether the config changed, `source` is `"model"` when the model confirmed or changed a field, and `error` says why the answer could not be used at all (the request failed, or the answer was unusable). The advisor is asked once per inferred mapping, not on reloads through filters. Loading other data, clearing the view, or changing a mapping attribute, `auto-mapping` or `mapping-advisor` drops an answer that is still on its way; a reload through filters keeps it and applies it to the newest logs.
 * The answer is never trusted as it stands. A suggested field must exist in the logs, the time field must parse in at least 95% of the sampled records, the status field must not mark more than half of the spans as errors, and the trace built with it must be no worse than the heuristic's (no more spans without a parent per trace, and no fewer spans that have a parent). A suggestion that fails keeps the heuristic's choice and adds a warning such as `Model suggested 'http.status' for status-code-field, rejected because ...`. Fields you set yourself are never changed. If the advisor fails or times out, the heuristic mapping stays and the panel and the button marker show a warning.
-* Span kinds come only from the model: it turns values of one categorical field into `<span-kind-rule>`s, and each rule must name a value that occurs in the logs. **Copy as attributes** then includes them as `<span-kind-rule>` elements.
+* Span kinds come only from the model: it turns values of one categorical field into `<span-kind-rule>`s, and each rule must name a value that occurs in the logs. **Copy as attributes** then copies a whole `<trace-visualizer>` element, with the attributes in its opening tag and the rules as `<span-kind-rule>` children (without rules it copies the attributes alone).
 
 **The URL contract.** The library does not care what the endpoint is:
 
@@ -117,10 +117,10 @@ The heuristic mapping needs no network and no model. If you want a second opinio
 
 `demo/server.js` has an example endpoint, `POST /api/mapping-advice`, that passes the prompt to `claude -p` (no tools, the prompt on standard input). It answers `501` when `claude` is not on the server's PATH and `502` when the command fails.
 
-The same is available without the element, in `log2trace-ui/core`:
+The same is available without the element, in `log2trace-ui/mapping` (a separate entry from `log2trace-ui/core`, so the headless transform stays small; it also holds `inferTransformConfig`, `assessMapping`, `describeMapping` and `mappingToAttributes`):
 
 ```ts
-import { inferWithAdvisor, urlAdvisor, chromeAdvisor } from 'log2trace-ui/core';
+import { inferWithAdvisor, urlAdvisor, chromeAdvisor } from 'log2trace-ui/mapping';
 
 const result = await inferWithAdvisor(logs, urlAdvisor('/api/mapping-advice'), { fixed: { traceIdField: 'trace.id' } });
 result.config;   // TransformConfig, ready for transformLogs
@@ -129,7 +129,7 @@ result.warnings; // includes what the model suggested and why it was rejected
 result.sent;     // exactly what was passed to the advisor
 ```
 
-An advisor is any `({ prompt, schema, profile }) => Promise<unknown>`; it may resolve to an object or to text with a JSON object in it (plain, in a code fence or between sentences). `inferWithAdvisor` never throws for a failing, slow or confused advisor: it returns the heuristic result with a warning.
+An advisor is any `({ prompt, schema, profile }, signal?) => Promise<unknown>`, where `signal` is an `AbortSignal` that aborts when the answer is no longer wanted (the element loaded other data, was removed, or the time limit passed; pass `signal` to `inferWithAdvisor` to cancel it yourself), so a request or a model session can stop; it may resolve to an object or to text with a JSON object in it (plain, in a code fence or between sentences). `inferWithAdvisor` never throws for a failing, slow or confused advisor: it returns the heuristic result with a warning.
 
 ---
 

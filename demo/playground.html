@@ -650,7 +650,8 @@
     if (!model) disable();
     else {
       Promise.resolve()
-        .then(() => model.availability?.())
+        // the same options as the element's Chrome advisor; without them Chrome logs a warning per call
+        .then(() => model.availability?.({ expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] }))
         .then((state) => {
           if (state === 'unavailable') disable();
           // Usable, but the browser has to download the model first (large), so say so before anyone picks it.
@@ -731,7 +732,13 @@
     return cfg;
   }
 
+  /** The timing the strip shows, kept so a trace that is rebuilt later (a refined mapping) can be shown with it. */
+  let lastTiming = { loadMs: 0, genMs: null };
+  // A mapping advisor can change the mapping after the load, which rebuilds the trace and its counts.
+  viz.addEventListener('trace-loaded', () => updateMetricsStrip(lastTiming.loadMs, lastTiming.genMs));
+
   function updateMetricsStrip(loadMs, genMs = null) {
+    lastTiming = { loadMs, genMs };
     const { index } = viz.store.state.data;
     const { table } = index;
     const totalEvents = table.evOff.length > 0 ? table.evOff[table.length] : 0;

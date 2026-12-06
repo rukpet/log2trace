@@ -122,6 +122,7 @@ async function createHarnessServer(): Promise<{ url: string; close: () => Promis
   await ensureBundlesExist();
   // the last body posted to the mapping advice route, for a test to look at
   let lastAdviceRequest = '';
+  let slowAdviceAborted = 0;
   const server = http.createServer((req, res) => {
     void (async () => {
       const requestUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -132,6 +133,28 @@ async function createHarnessServer(): Promise<{ url: string; close: () => Promis
         lastAdviceRequest = await readBody(req);
         res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
         res.end(await fs.readFile(path.join(ROOT_DIR, 'test', 'fixtures', 'advice', 'fintech-confirm.json')));
+        return;
+      }
+      // an endpoint that is slow to answer (the recorded answer after `delay` ms), and how many of its requests the client gave up on
+      if (pathname === '/fixtures/mapping-advice-slow' && req.method === 'POST') {
+        await readBody(req);
+        const delayMs = Math.min(3000, Math.max(50, Number(searchParams.get('delay') ?? '600')));
+        const timer = setTimeout(() => {
+          void fs.readFile(path.join(ROOT_DIR, 'test', 'fixtures', 'advice', 'fintech-confirm.json')).then((body) => {
+            if (res.destroyed) return;
+            res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
+            res.end(body);
+          });
+        }, delayMs);
+        res.on('close', () => {
+          if (res.writableEnded) return;
+          clearTimeout(timer);
+          slowAdviceAborted++;
+        });
+        return;
+      }
+      if (pathname === '/fixtures/mapping-advice-slow-aborted') {
+        sendJson(res, 200, slowAdviceAborted);
         return;
       }
       if (pathname === '/fixtures/mapping-advice-fail' && req.method === 'POST') {

@@ -7,9 +7,9 @@
  * instead, so the control never throws and never silently does nothing.
  */
 
-import type { MappingResult } from '../core/index.ts';
+import type { MappingResult } from '../core/mapping/index.ts';
 import { h } from '../kit/dom.ts';
-import { mappingButtonLabel, needsReview } from './mapping-model.ts';
+import { mappingButtonLabel, needsReview, type CopyableMapping } from './mapping-model.ts';
 import * as styles from './shell.css.ts';
 
 /** The "Mapping" toolbar button. */
@@ -64,13 +64,13 @@ export async function copyText(text: string, clipboard: ClipboardLike | undefine
 /**
  * The "Copy as attributes" control for the mapping panel.
  *
- * @param text - What to copy: the attributes as an HTML string.
+ * @param copy - What to copy (the attributes, or a whole element when there are span kind rules) and how to name the text shown when copying fails.
  * @param clipboard - The clipboard to write to; the page's by default.
  */
-export function createCopyAttributes(text: string, clipboard?: ClipboardLike): HTMLElement {
+export function createCopyAttributes({ text, label }: CopyableMapping, clipboard?: ClipboardLike): HTMLElement {
   const button = h('button', { class: styles.button, type: 'button' }, 'Copy as attributes');
   const feedback = h('span', { class: styles.copyFeedback, role: 'status' });
-  const fallback = h('textarea', { class: styles.copyText, readonly: true, rows: 4, hidden: true, 'aria-label': 'Mapping attributes' }, text);
+  const fallback = h('textarea', { class: styles.copyText, readonly: true, rows: text.split('\n').length > 3 ? 8 : 4, hidden: true, 'aria-label': label }, text);
   button.addEventListener('click', () => {
     void copyText(text, clipboard).then((copied) => {
       feedback.textContent = copied ? 'Copied' : 'Copying is not available here. Select the text below.';

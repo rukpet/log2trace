@@ -7,12 +7,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import type { Advisor, AdvisorRequest, LogEntry, MappingResult, TransformConfig } from '../../src/core/index.ts';
+import type { LogEntry, TransformConfig } from '../../src/core/index.ts';
+import type { Advisor, AdvisorRequest, MappingResult } from '../../src/core/mapping/index.ts';
 import { advisorFor, mappingSource, MappingState, type MappingChange } from '../../src/element/mapping-state.ts';
 import type { TraceVisualizerConfig } from '../../src/element/config.ts';
 import { payloadToIndex } from '../../src/element/data-source.ts';
 import { copyableMapping } from '../../src/shell/mapping-model.ts';
-import { describeMapping } from '../../src/core/index.ts';
+import { describeMapping } from '../../src/core/mapping/index.ts';
 
 const fintech = JSON.parse(readFileSync(new URL('../../demo/data/fintech-logs.json', import.meta.url), 'utf8')) as LogEntry[];
 const confirm = JSON.parse(readFileSync(new URL('../fixtures/advice/fintech-confirm.json', import.meta.url), 'utf8')) as unknown;
@@ -96,10 +97,11 @@ test('the heuristic mapping is applied at once; the advisor answer then re-appli
   // the panel shows the model's rules and the copied markup can carry them
   const sections = describeMapping(applied).sections.map((s) => s.title);
   assert.ok(sections.includes('Span kinds'));
-  const markup = copyableMapping(applied);
-  assert.match(markup, /^trace-id-field="trace\.id" /);
-  assert.match(markup, /\n<span-kind-rule match-field="component" match-value="http-server" kind="Server"><\/span-kind-rule>/);
-  assert.equal(markup.split('\n').length, 8);
+  const markup = copyableMapping(applied).text;
+  assert.match(markup, /^<trace-visualizer\n  trace-id-field="trace\.id"\n/);
+  assert.match(markup, /\n  <span-kind-rule match-field="component" match-value="http-server" kind="Server"><\/span-kind-rule>\n/);
+  assert.match(markup, /<\/trace-visualizer>$/);
+  assert.equal(markup.match(/<span-kind-rule /g)?.length, 7);
 });
 
 test('an answer that confirms the mapping without changing the config updates the panel but does not rebuild or announce', async () => {
@@ -210,4 +212,52 @@ test('payloadToIndex with a state that has an advisor still returns the heuristi
   assert.equal(fake.requests.length, 1);
   fake.fail('done'); // no timer may be left running
   await settled();
+});
+
+test('the question to the advisor is aborted when the answer is stale: other data, no mapping, a new inference', async () => {
+  const page = { autoMapping: true, mappingAdvisor: '/x' };
+  const signals: AbortSignal[] = [];
+  const advisor: Advisor = (_request, signal) => new Promise((_resolve, reject) => {
+    signals.push(signal as AbortSignal);
+    signal?.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const ask = async (): Promise<MappingState> => {
+    const { state } = rig(advisor, page);
+    state.resolve(fintech, page);
+    await settled();
+    return state;
+  };
+
+  const first = await ask();
+  assert.equal(signals.at(-1)?.aborted, false, 'asked and waiting');
+  first.invalidate();
+  await settled();
+  assert.equal(signals.at(-1)?.aborted, true, 'invalidate aborts the request');
+
+  const second = await ask();
+  second.clear();
+  await settled();
+  assert.equal(signals.at(-1)?.aborted, true, 'clear aborts the request');
+
+  const third = await ask();
+  const abandoned = signals.at(-1);
+  third.resolve(fintech, { ...page, traceIdField: 'trace.id' }); // other fields set by the page: a new inference asks again
+  await settled();
+  assert.equal(abandoned?.aborted, true, 'a new inference aborts the old question');
+  assert.equal(signals.at(-1)?.aborted, false, 'the new question is live');
+  third.clear();
+  await settled();
+  assert.equal(signals.at(-1)?.aborted, true);
+});
+
+test('an answer that settled is not aborted afterwards', async () => {
+  const fake = deferred();
+  let signal: AbortSignal | undefined;
+  const { state } = rig((request, s) => { signal = s as AbortSignal; return fake.advisor(request); });
+  state.resolve(fintech, { autoMapping: true, mappingAdvisor: '/x' });
+  await settled();
+  fake.answer(confirm);
+  await settled();
+  state.invalidate();
+  assert.equal(signal?.aborted, false);
 });

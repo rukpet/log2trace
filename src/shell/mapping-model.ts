@@ -5,8 +5,9 @@
  * written down as attributes. The element draws them; a test reads them.
  */
 
-import type { MappingResult, TransformConfig } from '../core/index.ts';
-import { mappingToAttributes } from '../core/index.ts';
+import type { TransformConfig } from '../core/index.ts';
+import type { MappingResult } from '../core/mapping/index.ts';
+import { mappingToAttributes } from '../core/mapping/index.ts';
 import { LOW_CONFIDENCE } from '../core/mapping/describe.ts';
 
 export { LOW_CONFIDENCE };
@@ -43,10 +44,24 @@ export function spanKindRuleMarkup(result: MappingResult): string[] {
   return lines;
 }
 
-/** What "Copy as attributes" copies: the attributes, then the `<span-kind-rule>` children a model suggested, if any. */
-export function copyableMapping(result: MappingResult): string {
-  if (result.config === null) return '';
-  return [attributeString(result.config), ...spanKindRuleMarkup(result)].join('\n');
+/** What "Copy as attributes" copies, and what to call it (the accessible name of the text shown when copying fails). */
+export interface CopyableMapping {
+  readonly text: string;
+  readonly label: string;
+}
+
+/**
+ * What "Copy as attributes" copies. The attributes alone, on one line, to paste into an opening tag.
+ * When a model suggested span kinds those are `<span-kind-rule>` child elements, which cannot go in a
+ * tag, so the text is a whole `<trace-visualizer>` element instead: the attributes in its opening tag
+ * and the rules inside it, ready to paste as a unit.
+ */
+export function copyableMapping(result: MappingResult): CopyableMapping {
+  if (result.config === null) return { text: '', label: 'Mapping attributes' };
+  const rules = spanKindRuleMarkup(result);
+  if (rules.length === 0) return { text: attributeString(result.config), label: 'Mapping attributes' };
+  const attributes = attributeString(result.config, '\n  ');
+  return { text: [`<trace-visualizer\n  ${attributes}>`, ...rules.map((rule) => `  ${rule}`), '</trace-visualizer>'].join('\n'), label: 'Mapping element' };
 }
 
 /** The accessible name of the button: it says so when the mapping has a marker. */

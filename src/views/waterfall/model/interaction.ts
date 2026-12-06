@@ -283,7 +283,9 @@ function moveSelection(state: ViewState, ctx: InteractionContext, delta: number)
 
   const dirty = (scrollTop !== state.scrollTop ? WaterfallDirty.Scroll : 0) | (camera !== state.camera ? WaterfallDirty.Camera : 0);
   const next = dirty === 0 ? state : { ...state, scrollTop, camera };
-  return outcome(next, dirty, true, [{ type: 'select', span, event: -1, additive: false }], scrollTop !== state.scrollTop);
+  // at the edge the row does not change: selecting it again would read as choosing it again (and close the Mapping panel)
+  const effects = row === ctx.selectedRow ? [] : [{ type: 'select' as const, span, event: -1, additive: false }];
+  return outcome(next, dirty, true, effects, scrollTop !== state.scrollTop);
 }
 
 function handleKey(state: ViewState, input: Extract<WaterfallInput, { type: 'key' }>, ctx: InteractionContext): InteractionResult {

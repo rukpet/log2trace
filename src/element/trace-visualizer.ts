@@ -27,20 +27,19 @@ import {
   Slice,
   SpanKind,
   createTraceStore,
-  describeMapping,
   describeSpan,
   spanKindName,
   touches,
   type ChangeSet,
   type FetchCallback,
   type LogEntry,
-  type MappingResult,
   type SpanId,
   type TimeWindow,
   type TraceData,
   type TraceStore,
   type TransformConfig,
 } from '../core/index.ts';
+import { describeMapping, type MappingResult } from '../core/mapping/index.ts';
 import type { SpanIndex } from '../core/span-index.ts';
 import * as a11yStyles from '../kit/a11y.css.ts';
 import { h } from '../kit/dom.ts';
@@ -79,7 +78,7 @@ import { WaterfallView, waterfallDefinition } from '../views/waterfall/view.ts';
 import { isTransformReady, kindColorOverrides, mergeConfig, readConfig, readViews, type TraceVisualizerConfig } from './config.ts';
 import { fetchJson, indexLogs, payloadToIndex } from './data-source.ts';
 import { FilterController } from './filter-controller.ts';
-import { MappingError, MappingState, mappingSource, type MappingChange } from './mapping-state.ts';
+import { MappingError, MappingState, TRANSFORM_KEYS, mappingSource, type MappingChange } from './mapping-state.ts';
 import * as styles from './element.css.ts';
 
 registerView(waterfallDefinition);
@@ -122,6 +121,12 @@ const OBSERVED = [
   'height', 'span-height', 'span-padding', 'gutter-width', 'show-legend', 'full-width', 'detail-panel-width',
   'kind-colors', 'color-scheme', 'auto-fetch', 'auto-mapping', 'mapping-advisor',
 ];
+
+/** The attributes that say how logs map to spans, and `auto-mapping`. */
+const MAPPING_ATTRIBUTES = new Set([
+  'auto-mapping', 'trace-id-field', 'span-group-fields', 'span-name-field', 'service-name-field', 'timestamp-field',
+  'end-time-field', 'parent-span-id-field', 'parent-span-lookup-fields', 'span-id-field', 'status-code-field', 'default-span-kind',
+]);
 
 /** What the status message says, or nothing when the view is showing data. */
 interface Status {
@@ -189,6 +194,8 @@ export class TraceVisualizerElement extends HTMLElement {
   private fetchCallbackValue: FetchCallback | null = null;
   private statusKey = '';
   private loadToken = 0;
+  /** The load (token) of `data-url` that failed for want of a mapping and is still what the element shows; else -1. */
+  private mappingErrorToken = -1;
   private apiSelecting = false;
   private appliedHeight: number | undefined;
   private appliedKindVars = new Set<string>();
@@ -243,6 +250,10 @@ export class TraceVisualizerElement extends HTMLElement {
     );
 
     this.shared.subscribe((change) => this.onStoreChange(change));
+    // Choosing the span that is selected already changes nothing in the store, but it brings back its details.
+    this.shared.onReselect(() => {
+      if (this.showingMapping) this.closeMapping();
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -316,6 +327,7 @@ export class TraceVisualizerElement extends HTMLElement {
       else (this.programmatic as Record<string, unknown>)[key] = config[key];
     }
     this.configChanged();
+    if ('autoMapping' in config || TRANSFORM_KEYS.some((key) => key in config)) this.reloadAfterMappingError();
   }
 
   /** Supplies the data for external filters, instead of fetching `data-url` with query parameters. */
@@ -486,6 +498,12 @@ export class TraceVisualizerElement extends HTMLElement {
 
   /** Custom Element lifecycle hook invoked when `<trace-visualizer>` disconnects from a document. */
   disconnectedCallback(): void {
+    // A removed element has no use for a model's answer, so the question is cancelled. A move (append
+    // elsewhere, reorder) disconnects and reconnects in the same task, so wait a microtask and keep the
+    // question when the element is back.
+    queueMicrotask(() => {
+      if (!this.isConnected) this.mappingState.cancel();
+    });
     this.unmount();
   }
 
@@ -511,8 +529,20 @@ export class TraceVisualizerElement extends HTMLElement {
         break;
       default:
         this.configChanged();
+        if (MAPPING_ATTRIBUTES.has(name)) this.reloadAfterMappingError();
         break;
     }
+  }
+
+  /**
+   * The `data-url` logs failed for want of a mapping and the page has now changed the mapping (an
+   * attribute, `auto-mapping`, the `config` property): load them again, as the error message told the
+   * author to. Does nothing in any other state, so ordinary changes cost no fetch.
+   */
+  private reloadAfterMappingError(): void {
+    if (this.connected === null || this.mappingErrorToken !== this.loadToken || this.shared.state.data.phase !== 'error') return;
+    if (this.config.dataUrl === undefined || this.filters.hasExternal()) return;
+    void this.loadConfigured();
   }
 
   private mount(): void {
@@ -541,6 +571,8 @@ export class TraceVisualizerElement extends HTMLElement {
       const editing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLButtonElement;
       if ((event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !editing && this.stage.contains(target as Node)
         && this.shared.state.selection.primary !== null) {
+        // activating the selected span again brings back its details in place of the mapping
+        if (this.showingMapping) this.closeMapping();
         if (this.detail.focus()) event.preventDefault();
       } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'f') {
         if (this.filters.bar.focusFirst()) event.preventDefault();
@@ -738,10 +770,10 @@ export class TraceVisualizerElement extends HTMLElement {
   private async loadConfigured(): Promise<void> {
     const config = this.config;
     if (config.dataUrl === undefined) return;
-    await this.loadFrom(config.dataUrl, isTransformReady(config) ? (config as TransformConfig) : undefined);
+    await this.loadFrom(config.dataUrl, isTransformReady(config) ? (config as TransformConfig) : undefined, true);
   }
 
-  private async loadFrom(url: string, transform: TransformConfig | undefined): Promise<void> {
+  private async loadFrom(url: string, transform: TransformConfig | undefined, fromDataUrl = false): Promise<void> {
     const token = ++this.loadToken;
     // Another URL can bring logs of another shape, so an inferred mapping is worked out again; only
     // reloads through filters and `fetchCallback` reuse it.
@@ -751,7 +783,12 @@ export class TraceVisualizerElement extends HTMLElement {
       const payload = await fetchJson<TraceData | LogEntry[]>(url);
       if (token === this.loadToken) this.accept(payloadToIndex(payload, this.loadConfig(payload, transform), this.mappingState));
     } catch (error) {
-      if (token === this.loadToken) this.shared.setPhase('error', error instanceof Error ? error.message : 'Failed to load trace data');
+      if (token === this.loadToken) {
+        // Nothing on screen comes from the previous dataset's mapping any more: no stale button, panel or `mapping`.
+        this.mappingState.clear();
+        if (fromDataUrl && error instanceof MappingError) this.mappingErrorToken = token;
+        this.shared.setPhase('error', error instanceof Error ? error.message : 'Failed to load trace data');
+      }
     }
   }
 
@@ -827,6 +864,10 @@ export class TraceVisualizerElement extends HTMLElement {
       this.mappingButton.setExpanded(false);
       this.renderSelection();
       if (change.origin !== API_ORIGIN && !this.apiSelecting) this.announceSelection();
+    } else if (touches(change, Slice.Data) && !this.showingMapping) {
+      // The selection survived a new index (span ids are deterministic) but the span may read differently
+      // now, e.g. a refined mapping gave it a kind: show it again.
+      this.renderSelection();
     }
   }
 

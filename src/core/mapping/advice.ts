@@ -114,8 +114,27 @@ export interface AdvisorRequest {
   readonly profile: AdvisorProfile;
 }
 
-/** Something that answers an {@link AdvisorRequest}: a JSON object (or text with JSON in it) matching the schema. */
-export type Advisor = (request: AdvisorRequest) => Promise<unknown>;
+/**
+ * The part of an `AbortSignal` that advisors use, declared here so the core compiles without DOM typings.
+ * A real `AbortSignal` fits.
+ */
+export interface AdvisorSignal {
+  /** Whether the answer is not wanted any more. */
+  readonly aborted: boolean;
+  /** Be called when the answer is not wanted any more. */
+  addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void;
+  /** Stop being called. */
+  removeEventListener(type: 'abort', listener: () => void): void;
+}
+
+/**
+ * Something that answers an {@link AdvisorRequest}: a JSON object (or text with JSON in it) matching the schema.
+ *
+ * `signal` aborts when the answer is no longer wanted (the caller cancelled, or {@link AdvisorOptions.timeoutMs}
+ * passed). An advisor that can stop its work should; one that ignores the signal still works, its late answer
+ * is dropped.
+ */
+export type Advisor = (request: AdvisorRequest, signal?: AdvisorSignal) => Promise<unknown>;
 
 /** What {@link inferWithAdvisor} returns: the mapping, and what was sent to the advisor. */
 export interface AdvisedMapping extends MappingResult {
@@ -138,6 +157,11 @@ export interface AdvisorOptions extends InferOptions {
    * has it already; saves running the heuristic again.
    */
   heuristic?: MappingResult;
+  /**
+   * Cancel: when it aborts, the advisor is told to stop (its own `signal` aborts) and the heuristic is
+   * kept with a warning, without waiting for the advisor.
+   */
+  signal?: AdvisorSignal;
 }
 
 // ---------------------------------------------------------------------------
@@ -886,16 +910,24 @@ function messageOf(error: unknown): string {
   return oneLine.length > 300 ? `${oneLine.slice(0, 299)}…` : oneLine;
 }
 
-/** Reject after `ms`; the timer is cleared when the promise settles. */
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+/** Reject after `ms`, or when `signal` aborts; the timer and the listener are cleared when the promise settles. */
+function withLimits<T>(promise: Promise<T>, ms: number, signal: AdvisorSignal | undefined): Promise<T> {
   const set = Reflect.get(globalThis, 'setTimeout') as ((fn: () => void, ms: number) => unknown) | undefined;
   const clear = Reflect.get(globalThis, 'clearTimeout') as ((id: unknown) => void) | undefined;
-  if (set === undefined || !Number.isFinite(ms) || ms <= 0) return promise;
+  const timed = set !== undefined && Number.isFinite(ms) && ms > 0;
+  if (!timed && signal === undefined) return promise;
   return new Promise<T>((resolve, reject) => {
-    const timer = set(() => reject(new Error(`no answer within ${Math.round(ms / 1000)} seconds`)), ms);
+    let timer: unknown;
+    const settle = (): void => {
+      if (timer !== undefined) clear?.(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = (): void => { settle(); reject(new Error('the request was cancelled')); };
+    if (timed) timer = set(() => { settle(); reject(new Error(`no answer within ${Math.round(ms / 1000)} seconds`)); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
     promise.then(
-      (value) => { clear?.(timer); resolve(value); },
-      (error: unknown) => { clear?.(timer); reject(error as Error); },
+      (value) => { settle(); resolve(value); },
+      (error: unknown) => { settle(); reject(error as Error); },
     );
   });
 }
@@ -950,10 +982,17 @@ export async function inferWithAdvisor(
 
   if (data.profile.fields.length === 0) return kept('The model was not asked: the logs have no fields.');
 
+  const outer = options.signal;
+  if (outer?.aborted === true) return kept('The model was not asked: the request was cancelled.');
+  // The advisor gets a signal of its own, which also aborts when it takes too long.
+  const Controller = Reflect.get(globalThis, 'AbortController') as (new () => { readonly signal: AdvisorSignal; abort(): void }) | undefined;
+  const controller = Controller === undefined ? undefined : new Controller();
   let answer: unknown;
   try {
-    answer = await withTimeout(Promise.resolve().then(() => advisor(request)), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const asked = Promise.resolve().then(() => advisor(request, controller?.signal));
+    answer = await withLimits(asked, options.timeoutMs ?? DEFAULT_TIMEOUT_MS, outer);
   } catch (error) {
+    controller?.abort(); // a slow or cancelled advisor stops working
     return kept(`The model could not be used: ${messageOf(error)}. The mapping was inferred without it.`);
   }
   try {

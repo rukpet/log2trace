@@ -28,9 +28,10 @@ const sharedOptions = {
 
 const watching = isWatchMode ? [watchPlugin] : [];
 
-// Two bundles, each in a dev and a minified flavour: the element (`log2trace`, registers
-// <trace-visualizer> and brings its styles) and the headless core (`core`, no DOM and no styles,
-// so it gets no vanilla-extract plugins and loads in Node).
+// Three bundles, each in a dev and a minified flavour: the element (`log2trace`, registers
+// <trace-visualizer>, brings its styles, and carries the mapping inference for `auto-mapping` as one
+// self-contained file), the headless core (`core`, no DOM and no styles, so it gets no
+// vanilla-extract plugins and loads in Node) and the headless mapping inference (`mapping`).
 const buildOptions = [
   {
     ...sharedOptions,
@@ -60,6 +61,23 @@ const buildOptions = [
     platform: 'neutral',
     minify: false,
     outfile: 'dist/core.js',
+    plugins: [...watching],
+  },
+  // The mapping inference: the larger half of the headless code, so its own entry; core does not carry it.
+  {
+    ...sharedOptions,
+    entryPoints: ['src/core/mapping/index.ts'],
+    platform: 'neutral',
+    minify: true,
+    outfile: 'dist/mapping.min.js',
+    plugins: [...watching],
+  },
+  {
+    ...sharedOptions,
+    entryPoints: ['src/core/mapping/index.ts'],
+    platform: 'neutral',
+    minify: false,
+    outfile: 'dist/mapping.js',
     plugins: [...watching],
   },
 ];

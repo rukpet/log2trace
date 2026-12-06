@@ -8,11 +8,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { buildSpanIndex, transformLogs, type LogEntry, type TransformConfig } from '../../src/core/index.ts';
 import {
-  MAPPING_ROLES, assessMapping, buildSpanIndex, describeMapping, inferTransformConfig, mappingToAttributes,
-  profileLogs, transformLogs,
-  type LogEntry, type MappingResult, type MappingRole, type TransformConfig,
-} from '../../src/core/index.ts';
+  MAPPING_ROLES, assessMapping, describeMapping, inferTransformConfig, mappingToAttributes, profileLogs,
+  type MappingResult, type MappingRole,
+} from '../../src/core/mapping/index.ts';
 import { sampleIndices } from '../../src/core/mapping/profile.ts';
 import { readConfig, type AttributeSource } from '../../src/element/config.ts';
 import { DEMO_CONFIG, demoLogs } from '../support/demo-data.ts';

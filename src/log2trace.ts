@@ -7,7 +7,7 @@
  * (declarative filter inputs), and `<span-kind-rule>` (declarative
  * span-kind classification rules). After import the component can be
  * used directly from HTML, or driven programmatically via the exports
- * below, which include everything the headless `log2trace-ui/core` entry offers.
+ * below, which include everything the headless `log2trace-ui/core` and `log2trace-ui/mapping` entries offer.
  *
  * @example Declarative usage
  * ```html
@@ -37,6 +37,7 @@ import './element/carriers.ts';
 import './element/trace-visualizer.ts';
 
 export * from './core/index.ts';
+export * from './core/mapping/index.ts';
 export { TraceVisualizerElement } from './element/trace-visualizer.ts';
 export type { LogDataInput, SelectSpanOptions } from './element/trace-visualizer.ts';
 export type { TraceVisualizerConfig } from './element/config.ts';

@@ -11,8 +11,9 @@
  * No DOM here, so the rules are tested in Node.
  */
 
-import type { Advisor, MappingResult, TransformConfig } from '../core/index.ts';
-import { chromeAdvisor, inferTransformConfig, inferWithAdvisor, urlAdvisor } from '../core/index.ts';
+import type { TransformConfig } from '../core/index.ts';
+import type { Advisor, MappingResult } from '../core/mapping/index.ts';
+import { chromeAdvisor, inferTransformConfig, inferWithAdvisor, urlAdvisor } from '../core/mapping/index.ts';
 import type { LogEntry } from '../core/config.ts';
 import { attributeString, wasInferred } from '../shell/mapping-model.ts';
 import type { TraceVisualizerConfig } from './config.ts';
@@ -33,7 +34,8 @@ const REQUIRED: ReadonlyArray<readonly [key: keyof TransformConfig, attribute: s
   ['timestampField', 'timestamp-field'],
 ];
 
-const TRANSFORM_KEYS: readonly (keyof TransformConfig)[] = [
+/** The configuration fields that say how logs map to spans. */
+export const TRANSFORM_KEYS: readonly (keyof TransformConfig)[] = [
   'traceIdField', 'spanNameField', 'serviceNameField', 'timestampField', 'spanGroupFields', 'endTimeField',
   'parentSpanIdField', 'parentSpanLookupFields', 'spanIdField', 'statusCodeField', 'spanKindRules', 'defaultSpanKind',
 ];
@@ -120,6 +122,8 @@ export class MappingState {
   private stale = false;
   /** Bumped by everything that makes a pending advisor answer out of date. */
   private generation = 0;
+  /** Cancels the question to the language model that is still on its way, if any. */
+  private pending: AbortController | null = null;
   /** The logs of the latest load that used the mapping, which a refined mapping is applied to. */
   private latest: LogEntry[] = [];
   private readonly onChange: ((result: MappingResult | null, change: MappingChange) => void) | undefined;
@@ -143,12 +147,23 @@ export class MappingState {
   invalidate(): void {
     this.stale = true;
     this.generation++; // an answer still on its way is for the old data
+    this.cancelPending();
+  }
+
+  /**
+   * Drop a model's answer still on its way (the element left the document) and stop the request. The
+   * mapping stays as it is, so a later load reuses it instead of inferring and asking again.
+   */
+  cancel(): void {
+    this.generation++;
+    this.cancelPending();
   }
 
   /** The logs on screen no longer come from an inferred mapping. */
   clear(): void {
     this.stale = false;
     this.generation++;
+    this.cancelPending();
     if (this.applied === null) return;
     this.applied = null;
     this.key = '';
@@ -179,6 +194,7 @@ export class MappingState {
     this.stale = false;
     this.latest = logs as LogEntry[];
     this.generation++;
+    this.cancelPending(); // the answer for the previous inference is of no use
     this.onChange?.(result, 'applied');
     this.consult(result, fixed);
     return result.config;
@@ -205,7 +221,10 @@ export class MappingState {
     const logs = this.latest;
     const spec = config.mappingAdvisor;
     const asked = JSON.stringify(setTransformFields(config));
-    void inferWithAdvisor(logs, advisor, { fixed, heuristic }).then((merged) => {
+    const controller = new AbortController();
+    this.pending = controller;
+    void inferWithAdvisor(logs, advisor, { fixed, heuristic, signal: controller.signal }).then((merged) => {
+      if (this.pending === controller) this.pending = null;
       const now = refinement.config();
       const wanted = generation === this.generation && this.applied === heuristic
         && now.autoMapping === true && now.mappingAdvisor === spec && JSON.stringify(setTransformFields(now)) === asked;
@@ -213,6 +232,13 @@ export class MappingState {
       const changed = this.settle({ config: merged.config, choices: merged.choices, quality: merged.quality, warnings: merged.warnings, ...(merged.spanKinds ? { spanKinds: merged.spanKinds } : {}) });
       if (this.applied !== null) refinement.advised?.(this.applied, { changed, ...(merged.advisorError !== undefined ? { error: merged.advisorError } : {}) });
     });
+  }
+
+  /** Abort the advisor's request or session, so that it stops working for an answer nobody waits for. */
+  private cancelPending(): void {
+    const controller = this.pending;
+    this.pending = null;
+    controller?.abort();
   }
 
   /** Take the advisor's merged mapping as the applied one; whether the config changed. */
