@@ -191,6 +191,8 @@ export class TraceVisualizerElement extends HTMLElement {
   private readonly viewStates = new Map<string, unknown>();
   private readonly selectionWhenHidden = new Map<string, SpanId | null>();
   private programmatic: TraceVisualizerConfig = {};
+  /** `auto-mapping` and `mapping-advisor` as in effect when they were last looked at (see {@link mappingSettingChanged}). */
+  private mappingSetting = { auto: false, advisor: '' };
   private fetchCallbackValue: FetchCallback | null = null;
   private statusKey = '';
   private loadToken = 0;
@@ -290,10 +292,12 @@ export class TraceVisualizerElement extends HTMLElement {
   private loadLogs(input: LogDataInput): void {
     this.loadToken++;
     const merged = { ...this.config, ...input.config };
-    // a complete config is used as given, unless `auto-mapping` still has roles to fill in
+    // A complete config is used as given, unless `auto-mapping` still has roles to fill in. With
+    // `auto-mapping` the fields the element sets (attributes, span-kind rules) count with it, as they
+    // do for the inference; without it the config is the whole mapping, as on main.
     if (input.config !== undefined && isTransformReady(input.config) && !needsInference(merged)) {
       this.mappingState.clear();
-      this.accept(indexLogs(input.logs, input.config));
+      this.accept(indexLogs(input.logs, merged.autoMapping === true ? merged as TransformConfig : input.config));
       return;
     }
     // New logs may have another shape: infer again, around the attributes plus any partial config given.
@@ -337,16 +341,13 @@ export class TraceVisualizerElement extends HTMLElement {
 
   /** Merge programmatic configuration fields over attribute-derived defaults (`undefined` restores the attribute value). */
   set config(config: TraceVisualizerConfig) {
-    const autoChanged = 'autoMapping' in config && config.autoMapping !== this.programmatic.autoMapping;
-    const advisorChanged = 'mappingAdvisor' in config && config.mappingAdvisor !== this.programmatic.mappingAdvisor;
     for (const key of Object.keys(config) as Array<keyof TraceVisualizerConfig>) {
       if (config[key] === undefined) delete this.programmatic[key];
       else (this.programmatic as Record<string, unknown>)[key] = config[key];
     }
     // Turning auto-mapping off and on again through the property starts over, as the attribute does;
     // so does a new advisor, as the `mapping-advisor` attribute does.
-    if (autoChanged) this.autoMappingChanged();
-    else if (advisorChanged) this.advisorChanged();
+    this.mappingSettingChanged();
     this.configChanged();
     if ('autoMapping' in config || TRANSFORM_KEYS.some((key) => key in config)) this.reloadAfterMappingError();
   }
@@ -532,8 +533,7 @@ export class TraceVisualizerElement extends HTMLElement {
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null): void {
     if (oldValue === newValue) return;
     // another source of logs, or inference switched on or off: the next load maps the logs again
-    if (name === 'auto-mapping') this.autoMappingChanged();
-    else if (name === 'mapping-advisor') this.advisorChanged();
+    if (name === 'auto-mapping' || name === 'mapping-advisor') this.mappingSettingChanged();
     else if (name === 'data-url') {
       this.mappingState.invalidate();
       this.mappingRecovery = null; // another dataset: what failed before is no longer the thing to load again
@@ -561,8 +561,24 @@ export class TraceVisualizerElement extends HTMLElement {
   }
 
   /**
-   * `auto-mapping` changed (attribute or property). Turned off: nothing on screen is attributable to an
-   * inferred mapping any more, so `mapping` and the button go. Turned on: the next load infers.
+   * An attribute or the `config` property may have changed `auto-mapping` or `mapping-advisor`. Only a
+   * change of what is in effect counts (the property wins over the attribute, and an advisor counts only
+   * with `auto-mapping`), whichever of the two said it: so setting the value that already applies does
+   * not start over, and a new advisor is not lost behind a change of `auto-mapping`.
+   */
+  private mappingSettingChanged(): void {
+    const config = this.config;
+    const auto = config.autoMapping === true;
+    const advisor = auto ? config.mappingAdvisor?.trim() ?? '' : '';
+    const before = this.mappingSetting;
+    this.mappingSetting = { auto, advisor };
+    if (auto !== before.auto) this.autoMappingChanged();
+    if (auto && advisor !== before.advisor) this.advisorChanged();
+  }
+
+  /**
+   * `auto-mapping` changed. Turned off: nothing on screen is attributable to an inferred mapping any
+   * more, so `mapping` and the button go. Turned on: the next load infers.
    */
   private autoMappingChanged(): void {
     if (this.config.autoMapping === true) this.mappingState.invalidate();
@@ -570,16 +586,20 @@ export class TraceVisualizerElement extends HTMLElement {
   }
 
   /**
-   * `mapping-advisor` changed (attribute or property): a mapping inferred for the logs on screen is put
+   * `mapping-advisor` changed while `auto-mapping` is on: a mapping inferred for the logs on screen is put
    * to the new advisor; in any other state the next load asks it. The question waits for a microtask and
    * is dropped when a load starts meanwhile (a page that sets the advisor and then new logs), so the
-   * advisor is not asked about logs that are being replaced. With the advisor removed, the next load
-   * infers again, without the model's answer.
+   * advisor is not asked about logs that are being replaced. With the advisor removed, the heuristic
+   * mapping comes back at once (the logs are indexed again when the model had changed it).
    */
   private advisorChanged(): void {
     const advisor = this.config.mappingAdvisor?.trim() ?? '';
-    if (this.connected === null || this.config.autoMapping !== true || advisor === '') {
+    if (this.connected === null || this.config.autoMapping !== true) {
       this.mappingState.invalidate();
+      return;
+    }
+    if (advisor === '') {
+      this.mappingState.restoreHeuristic();
       return;
     }
     const token = this.loadToken;
@@ -869,7 +889,10 @@ export class TraceVisualizerElement extends HTMLElement {
    */
   private loadConfig(payload: TraceData | LogEntry[], transform: TransformConfig | undefined): TraceVisualizerConfig {
     const merged = Array.isArray(payload) ? { ...this.config, ...transform } : (transform ?? {});
-    if (transform !== undefined && isTransformReady(transform) && !(Array.isArray(payload) && needsInference(merged))) return transform;
+    if (transform !== undefined && isTransformReady(transform) && !(Array.isArray(payload) && needsInference(merged))) {
+      // with `auto-mapping` the element's own fields (attributes, span-kind rules) count with the transform
+      return Array.isArray(payload) && this.config.autoMapping === true ? merged : transform;
+    }
     return merged;
   }
 

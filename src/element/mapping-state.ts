@@ -137,6 +137,11 @@ export type MappingChange = 'applied' | 'updated';
 /** The mapping in use for the logs on screen, and the rule for when to work it out again. */
 export class MappingState {
   private applied: MappingResult | null = null;
+  /**
+   * The inference result {@link applied} grew from, before any advisor: what a new advisor is asked about
+   * and what is restored when `mapping-advisor` goes away. Never changed by an advisor's answer.
+   */
+  private heuristic: MappingResult | null = null;
   private key = '';
   private stale = false;
   /** Bumped by everything that makes a pending advisor answer out of date. */
@@ -170,18 +175,35 @@ export class MappingState {
   }
 
   /**
-   * `mapping-advisor` changed: ask the new advisor about the logs on screen, around the mapping applied
-   * already, without inferring again. With no usable mapping yet this is {@link invalidate}: the next load asks.
+   * `mapping-advisor` changed: ask the new advisor about the logs on screen, around the heuristic mapping
+   * (not the one an earlier advisor left), without inferring again. With no usable mapping yet this is
+   * {@link invalidate}: the next load asks.
    */
   reconsult(): void {
-    const applied = this.applied;
-    if (applied === null || applied.config === null || this.stale || this.refinement === undefined) {
+    const heuristic = this.heuristic;
+    if (heuristic === null || heuristic.config === null || this.applied === null || this.stale || this.refinement === undefined) {
       this.invalidate();
       return;
     }
     this.generation++; // an answer still on its way is for the old advisor
     this.cancelPending();
-    this.consult(applied, setTransformFields(this.refinement.config()));
+    this.consult(heuristic, setTransformFields(this.refinement.config()));
+  }
+
+  /**
+   * `mapping-advisor` was removed: the model's answer no longer counts, so the heuristic mapping is back
+   * on screen (the logs are indexed again when its config differs, `mapping-applied` follows). With no
+   * usable mapping yet this is {@link invalidate}.
+   */
+  restoreHeuristic(): void {
+    const heuristic = this.heuristic;
+    if (heuristic === null || heuristic.config === null || this.applied === null || this.stale) {
+      this.invalidate();
+      return;
+    }
+    this.generation++; // an answer still on its way is for the advisor that is gone
+    this.cancelPending();
+    this.settle(heuristic);
   }
 
   /**
@@ -201,6 +223,7 @@ export class MappingState {
     this.latest = []; // the raw logs of the last load are not kept alive by the state
     if (this.applied === null) return;
     this.applied = null;
+    this.heuristic = null;
     this.key = '';
     this.onChange?.(null, 'applied');
   }
@@ -225,6 +248,7 @@ export class MappingState {
       throw new MappingError(inferenceFailedMessage(result, fixed));
     }
     this.applied = result;
+    this.heuristic = result;
     this.key = key;
     this.stale = false;
     this.latest = logs as LogEntry[];
@@ -261,7 +285,7 @@ export class MappingState {
     void inferWithAdvisor(logs, advisor, { fixed, heuristic, signal: controller.signal }).then((merged) => {
       if (this.pending === controller) this.pending = null;
       const now = refinement.config();
-      const wanted = generation === this.generation && this.applied === heuristic
+      const wanted = generation === this.generation && this.heuristic === heuristic
         && now.autoMapping === true && now.mappingAdvisor === spec && JSON.stringify(setTransformFields(now)) === asked;
       if (!wanted) return;
       const changed = this.settle({ config: merged.config, choices: merged.choices, quality: merged.quality, warnings: merged.warnings, ...(merged.spanKinds ? { spanKinds: merged.spanKinds } : {}) });

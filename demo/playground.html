@@ -642,6 +642,15 @@
     }
   }
 
+  /**
+   * Show a trace that is not logs. Auto mapping is unavailable for it (the control is off), so the element
+   * is told as well: it must not keep `auto-mapping` and `mapping-advisor` from the log source before.
+   */
+  function setTraceData(data) {
+    syncElementMapping();
+    viz.traceData = data;
+  }
+
   // Chrome's built-in model: offered unless the browser has none (an unavailable model is not worth selecting)
   {
     const chromeOption = $('pg-tf-advisor-chrome');
@@ -1023,25 +1032,25 @@
       const data = await loadEdgeAuthTrace();
       if (generation !== loadGeneration) return; // a newer load started meanwhile
       const t0 = performance.now();
-      viz.traceData = data;
+      setTraceData(data);
       updateMetricsStrip(performance.now() - t0);
     } else if (source === 'ai') {
       const data = await loadAiSearchTrace();
       if (generation !== loadGeneration) return; // a newer load started meanwhile
       const t0 = performance.now();
-      viz.traceData = data;
+      setTraceData(data);
       updateMetricsStrip(performance.now() - t0);
     } else if (source === 'incident') {
       const data = await loadIncidentCascade();
       if (generation !== loadGeneration) return; // a newer load started meanwhile
       const t0 = performance.now();
-      viz.traceData = data;
+      setTraceData(data);
       updateMetricsStrip(performance.now() - t0);
     } else if (source === 'worker-pool') {
       const data = await loadWorkerPoolTrace();
       if (generation !== loadGeneration) return; // a newer load started meanwhile
       const t0 = performance.now();
-      viz.traceData = data;
+      setTraceData(data);
       updateMetricsStrip(performance.now() - t0);
     } else if (source === 'synthetic') {
       const n = Number($('pg-syn-n').value) || 10000;
@@ -1065,12 +1074,12 @@
         const g0 = performance.now();
         const { traceData } = generateTrace({ n, seed, ev, ns });
         const g1 = performance.now();
-        viz.traceData = traceData;
+        setTraceData(traceData);
         updateMetricsStrip(performance.now() - g1, g1 - g0);
       }
     } else if (source === 'custom' && customParsedPayload) {
       const t0 = performance.now();
-      if (customPayloadKind === 'otel') viz.traceData = customParsedPayload;
+      if (customPayloadKind === 'otel') setTraceData(customParsedPayload);
       else {
         syncElementMapping();
         viz.logData = { logs: customParsedPayload, config: isAutoMapping() ? undefined : readTransformConfigFromInputs() };
