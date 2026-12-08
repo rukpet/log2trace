@@ -53,7 +53,7 @@ const readyLoader = (): MappingLoader => createMappingLoader(() => Promise.resol
 function rig(config: TraceVisualizerConfig, mapping?: MappingState, mappingLoader: MappingLoader = readyLoader()): Rig {
   const store = createTraceStore({ schedule: () => undefined });
   store.setData(demoOtelIndex());
-  const payload = readDemoJson('otel-trace.json') as TraceData;
+  const payload = readDemoJson('data/checkout-trace.json') as TraceData;
   const r = {
     store, config, events: [] as Rig['events'], calls: [] as Rig['calls'], statusChanges: 0,
     callback: null as FetchCallback | null,
@@ -188,7 +188,7 @@ test('a later successful fetch clears the error', async () => {
 
 test('the answer of a superseded fetch is dropped', async () => {
   const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] });
-  const payload = readDemoJson('otel-trace.json') as TraceData;
+  const payload = readDemoJson('data/checkout-trace.json') as TraceData;
   const releases: Array<() => void> = [];
   r.callback = (_url, params) => new Promise((resolve) => {
     r.calls.push({ url: undefined, params });

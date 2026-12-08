@@ -252,7 +252,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
             <span class="wb-label">Logs</span>
             <div class="segmented" role="group" aria-label="Logs to map automatically">
               <button type="button" id="auto-map-fintech" class="is-active" aria-pressed="true" title="61 fintech log records">fintech-logs.json</button>
-              <button type="button" id="auto-map-legacy" aria-pressed="false" title="432 records of a legacy log format">logs.json</button>
+              <button type="button" id="auto-map-legacy" aria-pressed="false" title="432 records of a legacy log format">legacy-logs.json</button>
             </div>
           </div>
           <span class="wb-spacer"></span>
@@ -287,7 +287,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
         const setupCode = document.getElementById('auto-map-code');
         const readout = document.getElementById('auto-map-readout');
         createEventConsole(document.getElementById('auto-map-event-console'), viz);
-        const buttons = { './data/fintech-logs.json': 'auto-map-fintech', './logs.json': 'auto-map-legacy' };
+        const buttons = { './data/fintech-logs.json': 'auto-map-fintech', './data/legacy-logs.json': 'auto-map-legacy' };
         viz.addEventListener('mapping-applied', (event) => {
           const { choices } = event.detail;
           const inferred = Object.values(choices).filter((choice) => choice.source !== 'fixed' && choice.path !== null).length;

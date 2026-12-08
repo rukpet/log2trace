@@ -170,8 +170,8 @@ test('paths that are not fields, and span kinds that do not exist, are rejected 
 });
 
 test('an answer with its reasons in place of the paths is not used at all, with one warning', async () => {
-  // a real claude -p answer for demo/logs.json that ignored the schema
-  const legacy = JSON.parse(read('demo/logs.json')) as object[];
+  // a real claude -p answer for demo/data/legacy-logs.json that ignored the schema
+  const legacy = JSON.parse(read('demo/data/legacy-logs.json')) as object[];
   const heuristic = inferTransformConfig(legacy);
   const answer = {
     traceIdField: 'text.BTMID',

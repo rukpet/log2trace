@@ -15,7 +15,7 @@ import { MAPPING_API } from '../support/mapping-api.ts';
 import { readDemoJson } from '../support/demo-data.ts';
 
 const fintech = (): LogEntry[] => readDemoJson('data/fintech-logs.json') as LogEntry[];
-const trace = (): TraceData => readDemoJson('otel-trace.json') as TraceData;
+const trace = (): TraceData => readDemoJson('data/checkout-trace.json') as TraceData;
 const required: TraceVisualizerConfig = { traceIdField: 'trace.id', serviceNameField: 'service.name', spanNameField: 'operation', timestampField: 'ts' };
 
 /** A loader over an import that the test settles by hand, and how often it was started. */
