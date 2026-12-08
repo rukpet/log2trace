@@ -20,8 +20,8 @@ Simply reading a diff or running unit tests misses interaction bugs, CSS cascade
    Craft the smallest trace JSON, payload, or DOM setup that isolates the variable under test.
 3. **Mandatory Gate — Verify Case A fails first:**
    Run the fixture on `main` in a real browser and confirm the bug actually occurs (thrown error, broken visual state, or failed interaction). For bug fixes, if `main` behaves normally, **stop and fix the fixture** before touching the PR branch.
-4. **Stash `main`'s bundle inside `demo/`:**
-   Subsequent builds wipe `dist/`. Copy the built baseline bundle (and any sourcemap/CSS assets if separate) into `demo/.repro-pr-<num>/` (e.g. `demo/.repro-pr-<num>/log2trace-main.js`) so the demo server can serve Case A alongside Case B without `404`s.
+4. **Stash `main`'s bundle inside `demo/site/`:**
+   Subsequent builds wipe `dist/`. Copy the built baseline bundle (and any sourcemap/CSS assets if separate) into `demo/site/.repro-pr-<num>/` (e.g. `demo/site/.repro-pr-<num>/log2trace-main.js`) so the demo server can serve Case A alongside Case B without `404`s.
 
 ### Phase 2: Validate Case B (PR / Fix Branch) in a Real Browser
 
@@ -37,7 +37,7 @@ Simply reading a diff or running unit tests misses interaction bugs, CSS cascade
 ### Phase 3: Side-by-Side Visual Demonstration
 
 For UI or behavioral changes, build a live split comparison:
-1. Copy `templates/side-by-side.html` (from this skill's directory) to `demo/reproduce-pr-<num>.html`. Wire `FRAME_A_URL` to a minimal frame in `demo/.repro-pr-<num>/` importing `./log2trace-main.js` and `FRAME_B_URL` to an identical frame importing `/dist/log2trace.js`.
+1. Copy `templates/side-by-side.html` (from this skill's directory) to `demo/site/reproduce-pr-<num>.html`. Wire `FRAME_A_URL` to a minimal frame in `demo/site/.repro-pr-<num>/` importing `./log2trace-main.js` and `FRAME_B_URL` to an identical frame importing `/dist/log2trace.js`.
 2. Confirm the demo server responds at `http://localhost:3000`, then launch for the current environment:
    - **Local desktop:** Open in the user's desktop browser (`Start-Process` on Windows, `open` on macOS, `xdg-open` on Linux). Never run headless checks and claim a desktop window was opened.
    - **Remote / cloud VM:** Run the demo server as a background daemon (`http://localhost:3000/reproduce-pr-<num>.html`), verify both panes in headed Chrome, and inspect screenshots.
@@ -51,13 +51,13 @@ Skip this phase if you only reproduced or demonstrated an existing PR without ch
 
 When you authored or modified code to fix the bug:
 1. **Commit and push clean changes:**
-   Follow `CONTRIBUTING.md` (Chris Beams' 7 rules) and push to the PR branch, excluding temporary repro files (`demo/reproduce-pr-*.html`, `demo/.repro-pr-*`).
+   Follow `CONTRIBUTING.md` (Chris Beams' 7 rules) and push to the PR branch, excluding temporary repro files (`demo/site/reproduce-pr-*.html`, `demo/site/.repro-pr-*`).
 2. **Update the GitHub PR description:**
    Follow `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md` (delete non-applicable optional sections, keep the description shorter than the diff itself, and fact-check every technical claim against source code).
 
 ## Gotchas
 
-- `demo/server.js` serves `/dist/` and `/docs/` from the repo root and everything else from `demo/`; avoid URL query strings (`?case=a`) on static paths when the server maps `req.url` directly to disk.
+- `demo/scripts/server.js` serves `/dist/` and `/docs/` from the repo root and everything else from `demo/site/`; avoid URL query strings (`?case=a`) on static paths when the server maps `req.url` directly to disk.
 - Author CSS (`display: flex`, `display: block`) overrides browser `[hidden]`—always verify `getComputedStyle` and rendered visibility.
 - `git checkout <branch>` and `gh pr checkout` can fail on single-branch clones; fetch `pull/<num>/head` explicitly and chain with `&&` so a failed checkout never builds the wrong branch.
-- Remove temporary `demo/reproduce-pr-*.html` and `demo/.repro-pr-*` artifacts once the user finishes reviewing (or when cleaning up), and never stage or commit them.
+- Remove temporary `demo/site/reproduce-pr-*.html` and `demo/site/.repro-pr-*` artifacts once the user finishes reviewing (or when cleaning up), and never stage or commit them.

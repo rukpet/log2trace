@@ -170,8 +170,8 @@ test('paths that are not fields, and span kinds that do not exist, are rejected 
 });
 
 test('an answer with its reasons in place of the paths is not used at all, with one warning', async () => {
-  // a real claude -p answer for demo/data/legacy-logs.json that ignored the schema
-  const legacy = JSON.parse(read('demo/data/legacy-logs.json')) as object[];
+  // a real claude -p answer for demo/site/data/legacy-logs.json that ignored the schema
+  const legacy = JSON.parse(read('demo/site/data/legacy-logs.json')) as object[];
   const heuristic = inferTransformConfig(legacy);
   const answer = {
     traceIdField: 'text.BTMID',
@@ -286,7 +286,7 @@ test('no worse: a trace id that splits every record into its own trace is reject
 });
 
 test('span kinds: two kinds for the same value cancel each other, with a note', async () => {
-  const fintech = JSON.parse(read('demo/data/fintech-logs.json')) as LogEntry[];
+  const fintech = JSON.parse(read('demo/site/data/fintech-logs.json')) as LogEntry[];
   const result = await inferWithAdvisor(fintech, () => Promise.resolve({
     spanKindRules: [
       { field: 'component', value: 'grpc-server', kind: 'Server' },

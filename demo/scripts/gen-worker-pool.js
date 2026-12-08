@@ -1,9 +1,9 @@
 /**
  * gen-worker-pool.js - deterministic, seeded generator for the "worker pool"
- * guide dataset (demo/data/worker-pool-trace.json), built to showcase the
+ * guide dataset (demo/site/data/worker-pool-trace.json), built to showcase the
  * per-service swimlane ("lanes") view.
  *
- * Run `node demo/gen-worker-pool.js` to (re)write the JSON file. Plain ES
+ * Run `node demo/scripts/gen-worker-pool.js` to (re)write the JSON file. Plain ES
  * module, no DOM, no Math.random: the same seed always yields byte-identical
  * output. `generateWorkerPoolTrace()` returns the OTLP/JSON object.
  *
@@ -413,7 +413,7 @@ export function generateWorkerPoolTrace(options = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// CLI: `node demo/gen-worker-pool.js` writes demo/data/worker-pool-trace.json
+// CLI: `node demo/scripts/gen-worker-pool.js` writes demo/site/data/worker-pool-trace.json
 // ---------------------------------------------------------------------------
 
 const isMain = typeof process !== 'undefined' && process.argv && process.argv[1] &&
@@ -421,7 +421,7 @@ const isMain = typeof process !== 'undefined' && process.argv && process.argv[1]
 
 if (isMain) {
   const { writeFileSync } = await import('node:fs');
-  const out = new URL('./data/worker-pool-trace.json', import.meta.url);
+  const out = new URL('../site/data/worker-pool-trace.json', import.meta.url);
   const trace = generateWorkerPoolTrace();
   writeFileSync(out, JSON.stringify(trace, null, 2) + '\n');
   const n = trace.resourceSpans.reduce((a, r) => a + r.scopeSpans.reduce((b, s) => b + s.spans.length, 0), 0);

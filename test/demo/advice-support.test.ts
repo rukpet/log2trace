@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claudeFailureLines, createAdviceSlot, truncate } from '../../demo/advice-support.js';
+import { claudeFailureLines, createAdviceSlot, truncate } from '../../demo/scripts/advice-support.js';
 
 test('a new request takes the slot at once and aborts the one still running, not waiting for its socket to close', () => {
   const slot = createAdviceSlot();

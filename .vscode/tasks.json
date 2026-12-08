@@ -6,7 +6,7 @@
 			"script": "demo",
 			"problemMatcher": [],
 			"label": "npm: demo",
-			"detail": "npm run build && node demo/server.js",
+			"detail": "npm run build && node demo/scripts/server.js",
 			"group": {
 				"kind": "build",
 				"isDefault": true

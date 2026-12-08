@@ -8,7 +8,8 @@ import { fileURLToPath } from 'url';
 import { claudeFailureLines, createAdviceSlot, truncate } from './advice-support.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT_DIR = path.resolve(__dirname, '..');
+const SITE_DIR = path.resolve(__dirname, '..', 'site');
+const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const PORT = Number(process.env.PORT) || 3000;
 
 const contentTypes = {
@@ -42,7 +43,7 @@ function resolveRequestPath(rawPathname) {
   }
 
   if (pathname === '/' || pathname === '' || pathname === '/guide.html') {
-    return path.join(__dirname, 'index.html');
+    return path.join(SITE_DIR, 'index.html');
   }
 
   if (pathname === '/api/') {
@@ -63,8 +64,8 @@ function resolveRequestPath(rawPathname) {
     return target.startsWith(ROOT_DIR + path.sep) ? target : null;
   }
 
-  const target = path.resolve(__dirname, pathname.slice(1));
-  return target === __dirname || target.startsWith(__dirname + path.sep) ? target : null;
+  const target = path.resolve(SITE_DIR, pathname.slice(1));
+  return target === SITE_DIR || target.startsWith(SITE_DIR + path.sep) ? target : null;
 }
 
 // ---------------------------------------------------------------------------

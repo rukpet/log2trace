@@ -524,7 +524,7 @@
   const $ = (id) => document.getElementById(id);
   const viz = $('viz-playground');
 
-  /** Mapping for demo/data/legacy-logs.json (432 legacy records, fields nested under `metadata.*` and `text.*`), as the library infers it. */
+  /** Mapping for demo/site/data/legacy-logs.json (432 legacy records, fields nested under `metadata.*` and `text.*`), as the library infers it. */
   const LEGACY_LOG_CONFIG = {
     traceIdField: 'text.BTMID',
     spanGroupFields: ['text.Application', 'text.Action'],

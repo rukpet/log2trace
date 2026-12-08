@@ -13,9 +13,9 @@ import {
   formatOffset,
   SpanKind,
   type InfoModel,
-} from '../src/core/index.ts';
-import { demoLogsIndex, demoOtelIndex } from './support/demo-data.ts';
-import { event, kv, span, trace } from './support/trace-builder.ts';
+} from '../../src/core/index.ts';
+import { demoLogsIndex, demoOtelIndex } from '../support/demo-data.ts';
+import { event, kv, span, trace } from '../support/trace-builder.ts';
 
 const PAYMENT = '1a2b3c4d5e6f7890';
 
