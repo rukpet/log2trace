@@ -43,3 +43,7 @@ Pull request descriptions in this repository must follow [.github/PULL_REQUEST_T
 - **Descriptions**: Follow the template's guidelines. Remember that **all sections are optional**; delete any section that does not provide distinct reviewer value.
 - **Proportionality**: If the description is longer than the diff itself, it is over-engineered. Small or straightforward changes require only a 1–2 sentence summary.
 
+### Automated Enforcement
+
+Pull request checks run `.github/workflows/pr-check.yml` via `build/check-pr.js` (`npm run check:pr`) whenever a PR is opened or edited to verify the title and template rules above.
+

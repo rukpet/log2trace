@@ -36,6 +36,7 @@
     "build:docs": "typedoc",
     "check": "tsc --noEmit && tsc --noEmit -p tsconfig.headless.json && tsc --noEmit -p tsconfig.test.json",
     "check:commit": "node build/check-commit-msg.js",
+    "check:pr": "node build/check-pr.js",
     "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"e2e/**/*.ts\" playwright.config.ts",
     "lint:fix": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"e2e/**/*.ts\" playwright.config.ts --fix",
     "test": "run-s test:unit test:e2e",
