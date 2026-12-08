@@ -5,12 +5,35 @@ import path from 'path';
 import os from 'os';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
-import { claudeFailureLines, createAdviceSlot, truncate } from './advice-support.js';
+import {
+  ADVICE_MAX_SCHEMA,
+  AGY_LOCKDOWN_SETTINGS,
+  buildCliInvocation,
+  cliFailureLines,
+  createAdviceSlot,
+  extractJsonObject,
+  findCli,
+  formatAgyStdin,
+  parseAdvisorConfig,
+  parseAgyStreamOutput,
+  parseClaudeStructuredOutput,
+  resolveAdviceRoute,
+  resolveCliCommand,
+  selectAdvisorProvider,
+  truncate,
+} from './advice-support.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SITE_DIR = path.resolve(__dirname, '..', 'site');
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT) || 3000;
+const rawPort = process.env.PORT !== undefined && process.env.PORT.trim() !== '' ? Number(process.env.PORT) : NaN;
+const PORT = Number.isInteger(rawPort) && rawPort >= 0 && rawPort <= 65535 ? rawPort : 3000;
+const advisorConfig = parseAdvisorConfig(process.argv.slice(2), process.env);
+if (!advisorConfig.ok) {
+  console.error(advisorConfig.error);
+  console.error('Usage: node demo/scripts/server.js [--advisor auto|claude|agy]');
+  process.exit(1);
+}
 
 const contentTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -69,28 +92,23 @@ function resolveRequestPath(rawPathname) {
 }
 
 // ---------------------------------------------------------------------------
-// POST /api/mapping-advice: an example endpoint for the `mapping-advisor` attribute.
+// POST /api/mapping-advice{,/claude,/agy}: example endpoints for the `mapping-advisor` attribute.
 //
-// Takes the request of the library ({ prompt, schema, profile }), gives the prompt to `claude -p` on
-// standard input and returns the JSON object in its answer. The schema goes to `--json-schema`, so the
-// answer has its shape; that argument is passed only when claude starts without a shell (on Windows the
-// claude.exe behind the npm shim), otherwise the answer is read from the text. No request body is
-// logged. In a real page, provide your own URL.
+// Takes the request of the library ({ prompt, schema, profile }), sends the prompt on standard input
+// to `claude -p` or `agy --input-format stream-json`, and returns the JSON object in its answer.
+// When starting without a shell, both enforce `schema` via `--json-schema` (inline for `claude`,
+// temp file for `agy`); otherwise the JSON object is extracted from the text response. No request
+// body is logged. In a real page, provide your own URL.
 // ---------------------------------------------------------------------------
 
-const ADVICE_PATH = '/api/mapping-advice';
 const ADVICE_MAX_BODY = 512 * 1024;
 const ADVICE_TIMEOUT_MS = 90_000;
 const ADVICE_MAX_OUTPUT = 2 * 1024 * 1024;
-// Constant arguments: print mode, no tools (the model only answers), no MCP servers, nothing written to the
-// session history. It runs in an empty temporary folder, so no project settings or CLAUDE.md are loaded.
-const CLAUDE_ARGS = ['-p', '--tools', '', '--strict-mcp-config', '--no-session-persistence'];
-const ADVICE_MAX_ANSWER = 64 * 1024;
 // One request at a time: a new one supersedes (aborts) the one still running instead of being refused.
 const adviceSlot = createAdviceSlot();
 
 /**
- * Whether a request may use the advice route: it spends the developer's `claude` quota, so only pages
+ * Whether a request may use the advice route: it spends the developer's CLI quota, so only pages
  * served from this machine may call it. The Host must be a loopback name (this also defeats DNS
  * rebinding), a browser's Origin must be the same host, and the body must be JSON, which makes a
  * cross-site browser request send a preflight that this server does not answer.
@@ -167,42 +185,7 @@ function readBody(req, limit) {
   });
 }
 
-/** The file to run for `claude`: the first match on PATH (with the Windows extensions), or `null`. */
-function findClaude() {
-  const extensions = process.platform === 'win32'
-    ? (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => e.toLowerCase())
-    : [''];
-  for (const dir of (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
-    for (const extension of extensions) {
-      const candidate = path.join(dir, `claude${extension}`);
-      try {
-        if (fs.statSync(candidate).isFile()) return candidate;
-      } catch {}
-    }
-  }
-  return null;
-}
-
-/**
- * How to start `claude` without a shell: the npm shim `claude.cmd` on Windows only runs a `claude.exe`
- * next to it, which can be started directly. `shell` is true when no such program is found.
- */
-function claudeCommand(file) {
-  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { file, shell: false };
-  try {
-    const target = /"%~?dp0%?\\([^"%]+\.exe)"/i.exec(fs.readFileSync(file, 'utf8'))?.[1];
-    if (target !== undefined) {
-      const exe = path.join(path.dirname(file), target);
-      if (fs.statSync(exe).isFile()) return { file: exe, shell: false };
-    }
-  } catch {}
-  return { file, shell: true };
-}
-
-/** Largest schema passed on the command line (Windows allows about 32,000 characters in all). */
-const ADVICE_MAX_SCHEMA = 24 * 1024;
-
-/** Stop a process and what it started (on Windows `claude.cmd` runs through cmd.exe, so the tree goes). */
+/** Stop a process and what it started (on Windows `.cmd` shims run through cmd.exe, so the tree goes). */
 function killTree(child) {
   if (child.pid === undefined) return;
   if (process.platform === 'win32') {
@@ -212,26 +195,44 @@ function killTree(child) {
   }
 }
 
+/** Remove a temporary advice working directory after its CLI process exits, retrying on Windows EBUSY. */
+function removeTempDir(dir) {
+  fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }, () => {});
+}
+
 /**
- * Run `claude -p` with the prompt on standard input; resolves to its output text. With `schema` (JSON
- * text), claude must answer in that shape and prints a JSON envelope with `structured_output`. Rejects
- * with an Error whose `code` is `'timeout'` or `'failed'`, `'missing'` when `claude` cannot be started, `'aborted'` when the
- * client closed the request and `'superseded'` when a newer request took its place (`signal` aborts).
+ * Run a CLI advisor (`claude` or `agy`) in `cwd` with the prompt on standard input; resolves to its
+ * stdout text. Rejects with an Error whose `code` is `'timeout'`, `'failed'`, `'missing'` when the
+ * CLI cannot be started, `'aborted'` when the client closed the request, or `'superseded'` when a
+ * newer request took its place (`signal` aborts).
  */
-function runClaude(command, prompt, res, schema, signal) {
+function runCliAdvisor(provider, invocation, cwd, prompt, res, signal) {
   return new Promise((resolve, reject) => {
     const fail = (code, message) => reject(Object.assign(new Error(message), { code }));
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      removeTempDir(cwd);
+    };
     // A newer request already took the place of this one, while its body was still being read.
     if (signal.aborted) {
+      cleanup();
       fail('superseded', 'a newer mapping request replaced this one');
       return;
     }
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'log2trace-advice-'));
-    // Through a shell (a .cmd with no program next to it) the command line is built from constants only,
-    // so the schema, which holds paths from the logs, is passed only when no shell is involved.
-    const child = command.shell
-      ? spawn(`"${command.file}" ${CLAUDE_ARGS.map((a) => (a === '' ? '""' : a)).join(' ')}`, { shell: true, windowsHide: true, cwd })
-      : spawn(command.file, schema === undefined ? CLAUDE_ARGS : [...CLAUDE_ARGS, '--output-format', 'json', '--json-schema', schema], { windowsHide: true, cwd });
+    let child;
+    try {
+      child = invocation.shell
+        ? spawn(invocation.spawnFile, { shell: true, windowsHide: true, cwd })
+        : spawn(invocation.spawnFile, invocation.spawnArgs, { windowsHide: true, cwd });
+    } catch (error) {
+      cleanup();
+      fail(error.code === 'ENOENT' ? 'missing' : 'failed', `could not start ${provider}: ${error.message}`);
+      return;
+    }
+    child.once('close', cleanup);
+    child.once('error', cleanup);
     let output = '';
     let errors = '';
     let settled = false;
@@ -239,105 +240,54 @@ function runClaude(command, prompt, res, schema, signal) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      fs.rm(cwd, { recursive: true, force: true }, () => {});
       action();
     };
-    // The page went away (closed, reloaded): stop claude instead of letting it run to the timeout.
+    // The page went away (closed, reloaded): stop the CLI instead of letting it run to the timeout.
     res.on('close', () => {
       if (!res.writableFinished) done(() => { killTree(child); fail('aborted', 'the client closed the request'); });
     });
-    // A newer request took the slot: stop this claude, so only one runs and the quota is not spent on an answer nobody wants.
+    // A newer request took the slot: stop this CLI so only one runs and quota is not spent on an unwanted answer.
     signal.addEventListener('abort', () => done(() => { killTree(child); fail('superseded', 'a newer mapping request replaced this one'); }), { once: true });
     const timer = setTimeout(() => done(() => {
       killTree(child);
-      fail('timeout', `claude did not answer within ${ADVICE_TIMEOUT_MS / 1000} seconds`);
+      fail('timeout', `${provider} did not answer within ${ADVICE_TIMEOUT_MS / 1000} seconds`);
     }), ADVICE_TIMEOUT_MS);
     child.stdout.on('data', (chunk) => { if (output.length < ADVICE_MAX_OUTPUT) output += chunk; });
     child.stderr.on('data', (chunk) => { if (errors.length < 2000) errors += chunk; });
-    child.on('error', (error) => done(() => fail(error.code === 'ENOENT' ? 'missing' : 'failed', `could not start claude: ${error.message}`)));
+    child.on('error', (error) => done(() => fail(error.code === 'ENOENT' ? 'missing' : 'failed', `could not start ${provider}: ${error.message}`)));
     child.on('close', (code) => done(() => {
       if (code === 0) {
         resolve(output);
         return;
       }
-      // stderr and stdout (with --output-format json the error envelope is on stdout) stay in this terminal.
-      for (const line of claudeFailureLines(output, errors)) adviceLog(line, true);
-      fail('failed', `claude exited with code ${code}; see the demo server's terminal for details`);
+      // stderr and stdout (with JSON/stream-json the error is often on stdout) stay in this terminal.
+      for (const line of cliFailureLines(provider, output, errors)) adviceLog(line, true);
+      fail('failed', `${provider} exited with code ${code}; see the demo server's terminal for details`);
     }));
-    child.stdin.on('error', () => {}); // claude may exit before it has read everything
-    child.stdin.end(prompt);
+    child.stdin.on('error', () => {}); // CLI may exit before it has read everything
+    child.stdin.end(provider === 'agy' ? formatAgyStdin(prompt) : prompt);
   });
 }
 
-/** The first JSON object in a text that may be fenced or surrounded by prose; `undefined` if there is none. */
-function extractJsonObject(full) {
-  const parse = (candidate) => {
-    try {
-      const value = JSON.parse(candidate);
-      return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  const text = full.length > ADVICE_MAX_ANSWER ? full.slice(0, ADVICE_MAX_ANSWER) : full;
-  const whole = parse(text.trim());
-  if (whole) return whole;
-  for (const fence of text.matchAll(/```[a-zA-Z]*\s*([\s\S]*?)```/g)) {
-    const found = parse(fence[1].trim());
-    if (found) return found;
-  }
-  // One linear pass pairs each '{' with its '}' (outside strings); then a bounded number of pairs is tried.
-  const pairs = [];
-  const open = [];
-  let inString = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inString) {
-      if (ch === '\\') i++;
-      else if (ch === '"') inString = false;
-    } else if (ch === '"') inString = true;
-    else if (ch === '{') open.push(i);
-    else if (ch === '}' && open.length > 0) pairs.push([open.pop(), i]);
-  }
-  pairs.sort((a, b) => a[0] - b[0]);
-  for (const [start, end] of pairs.slice(0, 32)) {
-    const found = parse(text.slice(start, end + 1));
-    if (found) return found;
-  }
-  return undefined;
-}
-
-/** The answer in claude's `--output-format json` envelope, given with `--json-schema`; `undefined` if none. */
-function structuredOutput(output) {
-  try {
-    const envelope = JSON.parse(output);
-    const answer = envelope?.structured_output;
-    if (envelope?.is_error === true || answer === null || typeof answer !== 'object' || Array.isArray(answer)) return undefined;
-    return answer;
-  } catch {
-    return undefined;
-  }
-}
-
-async function handleMappingAdvice(req, res) {
+async function handleMappingAdvice(req, res, requestedProvider) {
   const refused = adviceAllowed(req);
   if (refused !== undefined) {
     refuseAdvice(res, refused.includes('application/json') ? 415 : 403, refused);
     return;
   }
   // The page may send the next request before the socket of the old one is seen closed (a dataset was
-  // switched): the new request supersedes the old one, whose claude is stopped. This is a single-user
+  // switched): the new request supersedes the old one, whose CLI is stopped. This is a single-user
   // demo: any request wins, so two pages asking at once take turns failing with 409.
   if (adviceSlot.busy) adviceLog('a running request is superseded by a new one');
   const slot = adviceSlot.acquire();
   try {
-    await answerMappingAdvice(req, res, slot.signal);
+    await answerMappingAdvice(req, res, slot.signal, requestedProvider);
   } finally {
     slot.release();
   }
 }
 
-async function answerMappingAdvice(req, res, signal) {
+async function answerMappingAdvice(req, res, signal, requestedProvider) {
   let body;
   try {
     body = await readBody(req, ADVICE_MAX_BODY);
@@ -364,37 +314,69 @@ async function answerMappingAdvice(req, res, signal) {
     refuseAdvice(res, 400, 'The body must have a prompt (text).');
     return;
   }
-  const file = findClaude();
-  if (file === null) {
-    refuseAdvice(res, 501, 'This demo server answers mapping requests with the claude command line, and `claude` is not on the PATH of the server. Install Claude Code, or give mapping-advisor another URL.');
+  const available = { claude: findCli('claude'), agy: findCli('agy') };
+  const selection = selectAdvisorProvider(requestedProvider, advisorConfig.provider, available);
+  if (!selection.ok) {
+    refuseAdvice(res, 501, selection.message);
     return;
   }
-  const command = claudeCommand(file);
-  // The schema of the request makes claude answer in its shape (every role an enum of the real paths).
+  const provider = selection.provider;
+  const command = resolveCliCommand(selection.file);
   const schemaText = schemaValue !== null && typeof schemaValue === 'object' && !Array.isArray(schemaValue) ? JSON.stringify(schemaValue) : '';
-  const schema = !command.shell && schemaText !== '' && schemaText.length <= ADVICE_MAX_SCHEMA ? schemaText : undefined;
-  const notEnforced = schemaText === '' ? 'no schema in the request'
-    : schemaText.length > ADVICE_MAX_SCHEMA ? `schema larger than ${ADVICE_MAX_SCHEMA / 1024} KB`
-      : 'claude runs through a shell';
-  const fields = countFields(profile);
-  adviceLog(`request: ${(Buffer.byteLength(body) / 1024).toFixed(1)} KB, prompt ${prompt.length} characters, ${fields === undefined ? 'no profile fields' : `${fields} fields`}, schema ${schema === undefined ? `not enforced (${notEnforced})` : 'enforced'}`);
-  adviceLog(`starting ${command.file}${command.shell ? ' (through a shell)' : ''}`);
   const started = Date.now();
   const seconds = () => ((Date.now() - started) / 1000).toFixed(1);
+  let cwd;
+  let ownedByRunner = false;
   try {
-    const output = await runClaude(command, prompt, res, schema, signal);
-    const answer = schema === undefined ? extractJsonObject(output) : structuredOutput(output);
-    if (answer === undefined) {
-      const text = schema === undefined ? 'claude did not answer with a JSON object.' : 'claude did not return an answer in the shape of the schema.';
-      adviceLog(`failed after ${seconds()} s: ${text} Output of claude (first 500 characters): ${output.slice(0, 500)}`, true);
-      sendText(res, 502, text);
-      return;
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'log2trace-advice-'));
+    let settingsFilePath;
+    let schemaFilePath;
+    if (provider === 'agy') {
+      settingsFilePath = path.join(cwd, 'settings.json');
+      fs.writeFileSync(settingsFilePath, JSON.stringify(AGY_LOCKDOWN_SETTINGS), 'utf8');
+      if (!command.shell && schemaText !== '') {
+        schemaFilePath = path.join(cwd, 'schema.json');
+        fs.writeFileSync(schemaFilePath, schemaText, 'utf8');
+      }
     }
-    adviceLog(`answered in ${seconds()} s${schema === undefined ? ' (no schema enforced)' : ''}`);
+    const invocation = buildCliInvocation(provider, command, {
+      schemaText,
+      schemaFilePath,
+      settingsFilePath,
+      maxSchema: ADVICE_MAX_SCHEMA,
+      agyModel: advisorConfig.agyModel,
+    });
+    const fields = countFields(profile);
+    adviceLog(`request (${provider}): ${(Buffer.byteLength(body) / 1024).toFixed(1)} KB, prompt ${prompt.length} characters, ${fields === undefined ? 'no profile fields' : `${fields} fields`}, schema ${invocation.schemaEnforced ? 'enforced' : `not enforced (${invocation.notEnforcedReason})`}`);
+    adviceLog(`starting ${command.file}${command.prefixArgs.length > 0 ? ` ${command.prefixArgs.join(' ')}` : ''}${invocation.shell ? ' (through a shell)' : ''}`);
+    ownedByRunner = true;
+    const output = await runCliAdvisor(provider, invocation, cwd, prompt, res, signal);
+    let answer;
+    if (provider === 'claude') {
+      answer = invocation.schemaEnforced ? parseClaudeStructuredOutput(output) : extractJsonObject(output);
+      if (answer === undefined) {
+        const text = invocation.schemaEnforced
+          ? 'claude did not return an answer in the shape of the schema.'
+          : 'claude did not answer with a JSON object.';
+        adviceLog(`failed after ${seconds()} s: ${text} Output of claude (first 500 characters): ${output.slice(0, 500)}`, true);
+        sendText(res, 502, text);
+        return;
+      }
+    } else {
+      const parsed = parseAgyStreamOutput(output, invocation.schemaEnforced);
+      if (!parsed.ok) {
+        if (parsed.detail) adviceLog(`agy error detail: ${truncate(parsed.detail, 2000)}`, true);
+        adviceLog(`failed after ${seconds()} s: ${parsed.error} Output of agy (first 500 characters): ${output.slice(0, 500)}`, true);
+        sendText(res, 502, parsed.error);
+        return;
+      }
+      answer = parsed.answer;
+    }
+    adviceLog(`answered (${provider}) in ${seconds()} s${invocation.schemaEnforced ? '' : ' (no schema enforced)'}`);
     adviceLog(`answer: ${truncate(JSON.stringify(answer), 2000)}`);
     sendJson(res, 200, answer);
   } catch (error) {
-    // A closed page is not a failure of the server; the details of a failed claude are on the line above.
+    // A closed page is not a failure of the server; the details of a failed CLI are on the line above.
     adviceLog(`${error.code ?? 'failed'} after ${seconds()} s: ${error.message}`, error.code !== 'aborted' && error.code !== 'superseded');
     if (error.code === 'aborted') return; // nobody is listening any more
     if (error.code === 'superseded') {
@@ -402,8 +384,10 @@ async function answerMappingAdvice(req, res, signal) {
       return;
     }
     sendText(res, error.code === 'missing' ? 501 : 502, error.code === 'missing'
-      ? 'claude could not be started on this server.'
+      ? `${provider} could not be started on this server.`
       : String(error.message).slice(0, 300));
+  } finally {
+    if (cwd !== undefined && !ownedByRunner) removeTempDir(cwd);
   }
 }
 
@@ -421,8 +405,9 @@ const server = http.createServer((req, res) => {
   });
 
   // before the /api/ paths below, which serve the generated documentation for GET
-  if (req.method === 'POST' && pathname === ADVICE_PATH) {
-    void handleMappingAdvice(req, res);
+  const adviceRoute = req.method === 'POST' ? resolveAdviceRoute(pathname) : { matched: false, provider: null };
+  if (adviceRoute.matched) {
+    void handleMappingAdvice(req, res, adviceRoute.provider);
     return;
   }
 
@@ -471,10 +456,27 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 Guide server running at http://localhost:${PORT}`);
+  const addr = server.address();
+  const actualPort = addr && typeof addr === 'object' ? addr.port : PORT;
+  console.log(`🚀 Guide server running at http://localhost:${actualPort}`);
   console.log(`📖 Open your browser to explore the interactive guide & playground`);
-  const claude = findClaude();
-  console.log(claude === null
-    ? '⚠️  claude was not found on the PATH: POST /api/mapping-advice will answer 501'
-    : `🤖 claude found on the PATH (${claude}): POST /api/mapping-advice is available${claudeCommand(claude).shell ? ', without schema enforcement (runs through a shell)' : ''}`);
+  const available = { claude: findCli('claude'), agy: findCli('agy') };
+  const defaultSelection = selectAdvisorProvider(null, advisorConfig.provider, available);
+  const modeLabel = advisorConfig.provider === 'auto' ? 'auto (claude, then agy)' : advisorConfig.provider;
+  console.log(defaultSelection.ok
+    ? `🤖 Default advisor [${modeLabel}] -> ${defaultSelection.provider}: POST /api/mapping-advice is available`
+    : `⚠️  Default advisor [${modeLabel}] unavailable: POST /api/mapping-advice will answer 501`);
+  for (const name of ['claude', 'agy']) {
+    const file = available[name];
+    if (file === null) {
+      console.log(`   - ${name}: not found on PATH (POST /api/mapping-advice/${name} -> 501)`);
+    } else {
+      const cmd = resolveCliCommand(file);
+      const notes = [];
+      if (cmd.shell) notes.push('without schema enforcement (runs through a shell)');
+      if (name === 'agy' && advisorConfig.agyModel) notes.push(`model ${advisorConfig.agyModel}`);
+      const suffix = notes.length > 0 ? `, ${notes.join(', ')}` : '';
+      console.log(`   - ${name}: ${file} (POST /api/mapping-advice/${name}${suffix})`);
+    }
+  }
 });
