@@ -450,7 +450,7 @@ test('replacing the data keeps what still exists and resets the rest', () => {
   scheduler.run();
   changes.length = 0;
 
-  const reloaded = buildSpanIndex(readDemoJson('otel-trace.json') as TraceData);
+  const reloaded = buildSpanIndex(readDemoJson('data/otel-trace.json') as TraceData);
   store.setData(reloaded);
   scheduler.run();
 

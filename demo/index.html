@@ -287,7 +287,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
         const setupCode = document.getElementById('auto-map-code');
         const readout = document.getElementById('auto-map-readout');
         createEventConsole(document.getElementById('auto-map-event-console'), viz);
-        const buttons = { './data/fintech-logs.json': 'auto-map-fintech', './logs.json': 'auto-map-legacy' };
+        const buttons = { './data/fintech-logs.json': 'auto-map-fintech', './data/logs.json': 'auto-map-legacy' };
         viz.addEventListener('mapping-applied', (event) => {
           const { choices } = event.detail;
           const inferred = Object.values(choices).filter((choice) => choice.source !== 'fixed' && choice.path !== null).length;

@@ -524,7 +524,7 @@
   const $ = (id) => document.getElementById(id);
   const viz = $('viz-playground');
 
-  /** Mapping for demo/logs.json (432 legacy records, fields nested under `metadata.*` and `text.*`), as the library infers it. */
+  /** Mapping for demo/data/logs.json (432 legacy records, fields nested under `metadata.*` and `text.*`), as the library infers it. */
   const LEGACY_LOG_CONFIG = {
     traceIdField: 'text.BTMID',
     spanGroupFields: ['text.Application', 'text.Action'],
@@ -539,10 +539,10 @@
   const LOG_SOURCES = {
     fintech: { url: './data/fintech-logs.json', load: loadFintechLogs, config: FINTECH_LOG_CONFIG },
     'legacy-logs': {
-      url: './logs.json',
+      url: './data/logs.json',
       load: async () => {
-        const res = await fetch('./logs.json');
-        if (!res.ok) throw new Error(`HTTP ${res.status} loading ./logs.json`);
+        const res = await fetch('./data/logs.json');
+        if (!res.ok) throw new Error(`HTTP ${res.status} loading ./data/logs.json`);
         return res.json();
       },
       config: LEGACY_LOG_CONFIG,

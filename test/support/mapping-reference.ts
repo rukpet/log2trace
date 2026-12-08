@@ -228,11 +228,11 @@ export function fintechDataset(): Dataset {
   };
 }
 
-/** `demo/logs.json`: 432 records, a single trace (`text.BTMID` has one value), 94 spans. */
+/** `demo/data/logs.json`: 432 records, a single trace (`text.BTMID` has one value), 94 spans. */
 export function logsJsonDataset(): Dataset {
   return {
     name: 'logs.json',
-    logs: readJson('demo/logs.json') as LogEntry[],
+    logs: readJson('demo/data/logs.json') as LogEntry[],
     config: plainConfig(DEMO_CONFIG),
   };
 }
