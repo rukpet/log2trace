@@ -142,3 +142,27 @@ test('sorts across all grouped and flat columns in both directions', () => {
   // Flat mode fallback for invalid column
   assert.equal(projectStatsRows(flat, 'bogus' as SortColumn, 'desc', new Set()).rowCount, 3);
 });
+
+test('columnsForMode, normalizeSortColumn mappings, and group tie-breaking by firstRow', () => {
+  assert.equal(columnsForMode('none')[0]?.id, 'name');
+  for (const col of ['min', 'avg', 'p50', 'p95', 'max'] as const) {
+    assert.equal(normalizeSortColumn('none', col), 'total');
+  }
+  assert.equal(normalizeSortColumn('none', 'count'), 'self');
+  assert.equal(normalizeSortColumn('service', 'start'), 'self');
+
+  // Equal errors=0 and selfMs=20 break tie by firstRow
+  const tieIndex = buildSpanIndex(
+    trace(
+      ['first-svc', [span('f1', undefined, 0, 20, { name: 'op', kind: SpanKind.Server })]],
+      ['second-svc', [span('s1', undefined, 30, 50, { name: 'op', kind: SpanKind.Server })]],
+    ),
+  );
+  const timings = computeSpanTimings(tieIndex, null);
+  const agg = buildStatsAggregation(tieIndex, timings, null, 'service', false);
+  const proj = projectStatsRows(agg, 'errors', 'desc', new Set());
+  assert.deepEqual(
+    [0, 1].map((i) => agg.label[proj.rowIndex[i]]),
+    ['first-svc', 'second-svc'],
+  );
+});

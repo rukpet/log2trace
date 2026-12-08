@@ -566,3 +566,68 @@ test('painter hides pooled slots when shrinking to fewer participants/steps or a
 
   painter.destroy();
 });
+
+test('painter renders SelfCall, Elided, Gap, Error, and bidirectional Async arrows', () => {
+  const index = buildSpanIndex(
+    trace(
+      [
+        'svc-left',
+        [
+          span('l-root', undefined, 0, 1000, { name: 'Entry', kind: SpanKind.Server }),
+          span('l-early', 'l-root', 10, 20, { name: 'OutOfWin', kind: SpanKind.Client, attributes: [kv('db.system', 'redis')] }),
+          span('l-self', 'l-root', 90, 95, { name: 'SelfOp', kind: SpanKind.Internal, status: { code: 2 } }),
+          span('l-prod', 'l-root', 100, 110, { name: 'SendRight', kind: SpanKind.Producer }),
+          span('l-cons', 'r-prod', 800, 820, { name: 'RecvLeft', kind: SpanKind.Consumer, status: { code: 2 } }),
+        ],
+      ],
+      [
+        'svc-right',
+        [
+          span('r-cons', 'l-prod', 120, 150, { name: 'RecvRight', kind: SpanKind.Consumer }),
+          span('r-prod', 'r-cons', 200, 220, { name: 'SendLeft', kind: SpanKind.Producer }),
+        ],
+      ],
+    ),
+  );
+
+  const model = buildSequenceModel(index);
+  // Active window [80, 900] turns l-early into Elided (ArrowHeadKind.None) and t=150..800 triggers Gap banner
+  const steps = projectSteps(model, null, null, { t0: 80, t1: 900 }, { internal: 'show', foldMin: 0 });
+  const layout = computeSequenceLayout({
+    viewWidth: 900,
+    viewHeight: 600,
+    columnCount: model.participants.count,
+    rowCount: steps.count,
+  });
+
+  const host = new FakeElement('div');
+  const painter = createSequenceDomPainter(
+    { host: host as unknown as HTMLElement },
+    fakeSequenceClasses(),
+  );
+  const plan = new SequencePlan();
+  buildSequencePlan(plan, {
+    steps,
+    layout,
+    scrollTop: 0,
+    scrollLeft: 0,
+    selection: EMPTY_SPAN_SET,
+    hover: null,
+  });
+  painter.paint(plan, SequenceDirty.All);
+
+  const visibleRows = visibleRowElements(host);
+  assert.ok(visibleRows.length >= 4);
+  const hasGap = visibleRows.some((r) => r.findAll('gapBanner').some((g) => g.style.display !== 'none'));
+  const hasSelfLoop = visibleRows.some((r) => r.findAll('arrowSelfLoop').some((s) => s.style.display !== 'none'));
+  const hasNoneHead = visibleRows.some((r) => r.children[4]?.style.display === 'none');
+  const hasOpenRight = visibleRows.some((r) => r.children[4]?.classList.contains('arrowHeadOpenRight'));
+  const hasOpenLeft = visibleRows.some((r) => r.children[4]?.classList.contains('arrowHeadOpenLeft'));
+  assert.equal(hasGap, true);
+  assert.equal(hasSelfLoop, true);
+  assert.equal(hasNoneHead, true);
+  assert.equal(hasOpenRight, true);
+  assert.equal(hasOpenLeft, true);
+
+  painter.destroy();
+});

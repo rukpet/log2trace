@@ -262,3 +262,15 @@ test('MAPPING_ROLES lists the seven roles in order', () => {
   assert.deepEqual([...MAPPING_ROLES], expected);
 });
 
+test('competing parentSpanLookupFields candidate populates alternatives with confidence and reason', () => {
+  const logs = fintechLogs().map((record) => ({
+    ...record,
+    callerBackup: record.caller,
+  }));
+  const result = inferTransformConfig(logs);
+  const lookup = result.choices.parentSpanLookupFields;
+  assert.ok(lookup.path !== null && lookup.alternatives.length > 0);
+  assert.ok(lookup.alternatives.some((alt) => Array.isArray(alt.path) && alt.path.includes('callerBackup')));
+  assert.ok(lookup.alternatives[0]?.reason.length > 0);
+});
+
