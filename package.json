@@ -42,6 +42,8 @@
     "test:unit": "node --experimental-transform-types --no-warnings --test \"test/**/*.test.ts\"",
     "test:e2e": "run-s build:bundle test:e2e:run",
     "test:e2e:run": "playwright test",
+    "test:coverage": "node build/coverage.js",
+    "test:coverage:unit": "node build/coverage.js --unit-only",
     "demo:kill": "kill-port 3000",
     "demo:server": "node demo/scripts/server.js",
     "demo": "run-s demo:kill build demo:server",

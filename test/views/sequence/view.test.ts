@@ -467,3 +467,66 @@ test('SequenceView keyboard shortcuts via onAction trigger cycleInternal, toggle
   h.view.unmount();
 });
 
+test('SequenceView handles scroll, themeChanged, pointer hover/click/dblclick/pan/zoom, and Key.Plus/Key.Minus', () => {
+  const h = createViewHarness();
+  const internals = h.view.internals;
+  assert.ok(internals !== null);
+  const { controller, scroller, onAction } = internals;
+
+  const scrollerEl = scroller as unknown as InteractiveFakeElement;
+  FakeResizeObserver.instances.at(-1)?.fire(300, 120);
+  h.clock.frame();
+  scrollerEl.scrollTop = 24;
+  scrollerEl.scrollLeft = 10;
+  for (const listener of scrollerEl.listeners.get('scroll') ?? []) {
+    listener({} as Event);
+  }
+  h.clock.frame();
+  assert.equal(controller.viewState.scrollTop, 24);
+  assert.equal(controller.viewState.scrollLeft, 10);
+  FakeResizeObserver.instances.at(-1)?.fire(800, 400);
+  h.clock.frame();
+
+  h.view.themeChanged();
+  assert.notEqual(controller.dirty, 0);
+  h.clock.frame();
+
+  // Hover & HoverEnd
+  assert.equal(onAction({ kind: InputActionKind.Hover, x: 20, y: 58 }), true);
+  assert.ok(h.hovers.length > 0);
+  h.hovers.at(-1)?.info();
+  assert.equal(onAction({ kind: InputActionKind.HoverEnd }), true);
+  assert.equal(h.hovers.at(-1), null);
+
+  // Click & DoubleClick on step 0 gutter (collapsible root)
+  assert.equal(
+    onAction({ kind: InputActionKind.Click, x: 20, y: 58, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }),
+    true,
+  );
+  assert.equal(
+    onAction({ kind: InputActionKind.DoubleClick, x: 20, y: 58, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }),
+    true,
+  );
+
+  // PanStart, Pan, PanEnd
+  assert.equal(onAction({ kind: InputActionKind.PanStart, x: 20, y: 58 }), true);
+  assert.equal(onAction({ kind: InputActionKind.Pan, dx: -15, dy: -20 }), true);
+  assert.equal(onAction({ kind: InputActionKind.PanEnd, cancelled: false }), true);
+
+  // Zoom & Key.Plus / Key.Minus
+  const prevHeight = controller.viewState.rowHeight;
+  assert.equal(onAction({ kind: InputActionKind.Zoom, factor: 1.2, x: 100, y: 80 }), true);
+  assert.notEqual(controller.viewState.rowHeight, prevHeight);
+  assert.equal(
+    onAction({ kind: InputActionKind.KeyDown, key: Key.Plus, shiftKey: false, repeat: false }),
+    true,
+  );
+  assert.equal(
+    onAction({ kind: InputActionKind.KeyDown, key: Key.Minus, shiftKey: false, repeat: false }),
+    true,
+  );
+  h.clock.frame();
+
+  h.view.unmount();
+});
+

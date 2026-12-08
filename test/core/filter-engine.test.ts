@@ -17,8 +17,10 @@ import {
   matchSpans,
 } from '../../src/core/filter.ts';
 import type { Filter, FilterFieldType, FilterTarget, FilterValue } from '../../src/core/config.ts';
+import { buildSpanIndex } from '../../src/core/span-index.ts';
 import type { SpanIndex } from '../../src/core/span-index.ts';
 import { demoLogsIndex, demoOtelIndex, sha256 } from '../support/demo-data.ts';
+import { event, span, trace } from '../support/trace-builder.ts';
 
 function filter(
   field: string,
@@ -199,4 +201,57 @@ test('buildQueryParams encodes active filters by type', () => {
     failed: 'true',
     env: ['prod', 'stage'],
   });
+});
+
+test('filter engine handles bool attributes, hasError dropdown, unknown filter types, and malformed values', () => {
+  const index = buildSpanIndex(
+    trace([
+      'edge',
+      [
+        span('s1', undefined, 0, 20, {
+          status: { code: 2 },
+          attributes: [
+            { key: 'cached', value: { boolValue: true } },
+            { key: 'ignored', value: { arrayValue: { values: [] } } },
+          ],
+          events: [
+            event('ev', 10, [
+              { key: 'retry', value: { boolValue: true } },
+            ]),
+          ],
+        }),
+        span('s2', 's1', 2, 10, {
+          status: { code: 1 },
+          attributes: [{ key: 'cached', value: { boolValue: false } }],
+        }),
+      ],
+    ]),
+  );
+
+  // Wildcard matches bool attribute value
+  const wild = matchSpans(index, [filter('*', 'text', 'true')]);
+  assert.equal(wild?.size, 1);
+  assert.equal(wild?.has('s1'), true);
+
+  // boolValue on span & event attributes
+  assert.equal(matchSpans(index, [filter('cached', 'dropdown', 'true')])?.size, 1);
+  assert.equal(matchSpans(index, [filter('retry', 'dropdown', 'true', 'log')])?.size, 1);
+
+  // hasError resolved via dropdown
+  const errDropdown = matchSpans(index, [filter('hasError', 'dropdown', 'true')]);
+  assert.equal(errDropdown?.size, 1);
+  assert.equal(errDropdown?.has('s1'), true);
+
+  // Unknown filter type on span & log falls back to ANY_SPAN / ANY_VALUE
+  const unknownSpanType = filter('spanName', 'unknown' as FilterFieldType, 'anything');
+  assert.equal(matchSpans(index, [unknownSpanType])?.size, 2);
+  const unknownLogType = filter('retry', 'unknown' as FilterFieldType, 'anything', 'log');
+  assert.equal(matchSpans(index, [unknownLogType])?.size, 1); // s1 has events; s2 has none
+
+  // Mismatched value types hit NO_VALUE / inactive / ANY_SPAN branches safely
+  assert.equal(matchSpans(index, [filter('spanName', 'text', ['not-a-string'])])?.size, 0);
+  assert.equal(matchSpans(index, [filter('spanName', 'dropdown', ['not-a-string'])])?.size, 0);
+  assert.equal(matchSpans(index, [filter('spanName', 'multiselect', 'not-an-array')])?.size, 0);
+  assert.equal(matchSpans(index, [filter('startTime', 'datetime-range', 'not-an-object')])?.size, 2);
+  assert.equal(matchSpans(index, [filter('spanName', 'text', 123 as unknown as FilterValue)]), null);
 });

@@ -218,4 +218,105 @@ test.describe('Shell chrome, events & accessibility', () => {
     const returnedFromFilter = await viz.evaluate((el) => el.shadowRoot?.activeElement?.getAttribute('part'));
     expect(returnedFromFilter).toBe('plot');
   });
+
+  test('detail panel paginates >100 span events and element exposes autoMapping, fetchCallback, view, frameStats, and refreshTheme', async ({ page, harness }) => {
+    await harness.openBlank();
+    const manyEventsTrace = {
+      resourceSpans: [
+        {
+          resource: { attributes: [{ key: 'service.name', value: { stringValue: 'batch-svc' } }] },
+          scopeSpans: [
+            {
+              scope: { name: 'e2e' },
+              spans: [
+                {
+                  traceId: 'trace-many-events',
+                  spanId: 'span-many',
+                  name: 'processBatch',
+                  kind: 2,
+                  startTimeUnixNano: '1768471200000000000',
+                  endTimeUnixNano: '1768471200250000000',
+                  attributes: [],
+                  events: Array.from({ length: 220 }, (_, i) => ({
+                    timeUnixNano: String(1768471200000000000n + BigInt(i) * 1_000_000n),
+                    name: `item.done.${i}`,
+                    attributes: [{ key: 'idx', value: { intValue: i } }],
+                  })),
+                  status: { code: 1 },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const viz = await harness.mount({
+      attrs: { height: '520' },
+      children: [
+        { tag: 'trace-view', attrs: { type: 'waterfall' } },
+        { tag: 'trace-view', attrs: { type: 'flame' } },
+      ],
+      traceData: manyEventsTrace,
+    });
+
+    await clickCenter(page, waterfallRows(viz).first());
+    const detail = viz.locator('aside[aria-label="Span details"]');
+    await expect(detail).toBeVisible();
+
+    // Expand Events section and click Show more twice (220 -> 100 -> 200 -> 220)
+    await detail.locator('summary', { hasText: 'Events' }).click();
+    const moreBtn = detail.getByRole('button', { name: /Show 100 more \(120 left\)/ });
+    await expect(moreBtn).toBeVisible();
+    await moreBtn.click();
+    await expect(detail.getByRole('button', { name: /Show 20 more \(20 left\)/ })).toBeVisible();
+    await detail.getByRole('button', { name: /Show 20 more \(20 left\)/ }).click();
+    await expect(detail.getByRole('button', { name: /Show .* more/ })).toHaveCount(0);
+    await expect(detail).toContainText('item.done.219');
+
+    // Element property getters/setters and frameStats/refreshTheme
+    const apiCheck = await viz.evaluate((el) => {
+      const typed = el as HTMLElement & {
+        autoMapping: boolean;
+        fetchCallback: unknown;
+        view: string;
+        frameStats(): { frames: unknown; painter: unknown };
+        refreshTheme(): void;
+      };
+      const initialAuto = typed.autoMapping;
+      typed.autoMapping = true;
+      const afterTrue = typed.autoMapping;
+      typed.autoMapping = false;
+      const cb = () => Promise.resolve(manyEventsTrace);
+      typed.fetchCallback = cb;
+      const gotCb = typed.fetchCallback === cb;
+      const wfStats = typed.frameStats();
+      typed.refreshTheme();
+      const initialView = typed.view;
+      typed.view = 'flame';
+      const switchedView = typed.view;
+      const flameStats = typed.frameStats();
+      return {
+        initialAuto,
+        afterTrue,
+        afterFalse: typed.autoMapping,
+        gotCb,
+        hasWfPainter: wfStats.painter !== null,
+        initialView,
+        switchedView,
+        flamePainterNull: flameStats.painter === null,
+      };
+    });
+
+    expect(apiCheck).toEqual({
+      initialAuto: false,
+      afterTrue: true,
+      afterFalse: false,
+      gotCb: true,
+      hasWfPainter: true,
+      initialView: 'waterfall',
+      switchedView: 'flame',
+      flamePainterNull: true,
+    });
+  });
 });

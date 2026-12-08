@@ -483,3 +483,31 @@ test('handles spans with multiple transitions cleanly via edgesOfRow and edgesOf
   assert.ok(matchedEdges.has(rowEdges[0]));
   assert.ok(matchedEdges.has(rowEdges[1]));
 });
+
+test('covers error rate edge info and same-rank vertical neighbourNode navigation', () => {
+  const index = createMultiServiceTrace();
+  const topo = buildServiceTopology(index);
+  const graph = buildServiceGraph(topo, null);
+
+  // orders -> payment has an error span: verify Errors row with percentage and out-of-range nodeIdx fallback
+  const payEdge = topo.source.findIndex(
+    (src, idx) => topo.names[src] === 'orders' && topo.names[topo.target[idx]] === 'payment',
+  );
+  assert.ok(payEdge >= 0);
+  const errEdgeInfo = describeEdge(graph, payEdge);
+  assert.equal(errEdgeInfo.status, 'error');
+  assert.ok(errEdgeInfo.sections[0].rows?.some(([k, v]) => k === 'Errors' && v.includes('100.0%')));
+  assert.equal(neighbourNode(graph, -1, 'right'), 0);
+
+  // Two sibling nodes at rank 1 (auth and orders) support up/down navigation
+  const authIdx = topo.names.indexOf('auth');
+  const ordersIdx = topo.names.indexOf('orders');
+  assert.ok(authIdx >= 0 && ordersIdx >= 0);
+  assert.equal(topo.rank[authIdx], topo.rank[ordersIdx]);
+
+  const topNode = topo.nodeY[authIdx] < topo.nodeY[ordersIdx] ? authIdx : ordersIdx;
+  const bottomNode = topNode === authIdx ? ordersIdx : authIdx;
+  assert.equal(neighbourNode(graph, topNode, 'down'), bottomNode);
+  assert.equal(neighbourNode(graph, bottomNode, 'up'), topNode);
+  assert.equal(neighbourNode(graph, topNode, 'up'), -1);
+});

@@ -29,7 +29,12 @@ import {
   HitKind,
   NO_SEQUENCE_HIT,
   hitTestSequence,
+  type SequenceHit,
 } from '../../../src/views/sequence/model/hit.ts';
+import {
+  createInitialSequenceViewState,
+  reduceSequenceInteraction,
+} from '../../../src/views/sequence/model/interaction.ts';
 import { event, span, trace } from '../../support/trace-builder.ts';
 
 test('buildSequencePlan populates columns, visible steps, activations, and span event ticks', () => {
@@ -434,4 +439,146 @@ test('hitTestSequence hits participant header cards, gutter rows, and prioritize
 
   // 7. Empty canvas space returns NO_SEQUENCE_HIT
   assert.equal(hitTestSequence(plan, layout.viewWidth - 5, layout.viewHeight - 5), NO_SEQUENCE_HIT);
+});
+
+test('reduceSequenceInteraction covers hover, dblclick edge cases, empty-step keys, reverse error jump, and capacity growth', () => {
+  const index = buildSpanIndex(
+    trace(
+      [
+        'svc-a',
+        [
+          span('a-root', undefined, 0, 500, { name: 'RootA', kind: SpanKind.Server }),
+          ...Array.from({ length: 70 }, (_, k) =>
+            span(`a-c-${k}`, 'a-root', 10 + k * 5, 14 + k * 5, {
+              name: k < 4 ? 'RepeatCall' : `Call-${k}`,
+              kind: SpanKind.Client,
+              events: [event('tick', 11 + k * 5)],
+            }),
+          ),
+        ],
+      ],
+      [
+        'svc-b',
+        Array.from({ length: 70 }, (_, k) =>
+          span(`b-s-${k}`, `a-c-${k}`, 11 + k * 5, 13 + k * 5, {
+            name: k < 4 ? 'RepeatWork' : `Work-${k}`,
+            kind: SpanKind.Server,
+            status: k === 10 ? { code: 2 } : { code: 1 },
+          }),
+        ),
+      ],
+    ),
+  );
+
+  const model = buildSequenceModel(index);
+  const steps = projectSteps(model, null, null, null, { internal: 'show', foldMin: 3 });
+  assert.ok(steps.count > 64, 'should grow step capacity beyond initial 64');
+
+  const layout = computeSequenceLayout({
+    viewWidth: 800,
+    viewHeight: 400,
+    columnCount: model.participants.count,
+    rowCount: steps.count,
+  });
+
+  const plan = new SequencePlan();
+  // Build plan scrolled partway down so openChain and capacity growth run
+  buildSequencePlan(plan, {
+    steps,
+    layout,
+    scrollTop: 28 * 20,
+    scrollLeft: 0,
+    selection: EMPTY_SPAN_SET,
+    hover: null,
+  });
+  assert.ok(plan.stepCount > 0);
+
+  const anchor = { x: 0, y: 0, w: 10, h: 10 };
+  const hitOf = (kind: HitKind, idx: number, row = -1, eventIdx = -1): SequenceHit => ({
+    kind,
+    index: idx,
+    row,
+    eventIdx,
+    anchor,
+  });
+
+  const baseState = createInitialSequenceViewState({ rowHeight: 28 });
+
+  // Hover across all HitKind variants (including invalid EventTick row)
+  for (const h of [
+    hitOf(HitKind.Participant, 1),
+    hitOf(HitKind.Step, 1, steps.row[1]),
+    hitOf(HitKind.Fold, 1, steps.row[1]),
+    hitOf(HitKind.Activation, 0, 0),
+    hitOf(HitKind.EventTick, 0, 1, 0),
+    hitOf(HitKind.EventTick, 0, -1, 0),
+    NO_SEQUENCE_HIT,
+  ]) {
+    const tr = reduceSequenceInteraction(baseState, { type: 'hover', hit: h }, steps, layout);
+    assert.equal(tr.handled, true);
+  }
+
+  // Click invalid EventTick and None clear selection
+  for (const h of [hitOf(HitKind.EventTick, 0, -1, 0), NO_SEQUENCE_HIT]) {
+    const tr = reduceSequenceInteraction(baseState, { type: 'click', hit: h }, steps, layout);
+    assert.equal(tr.effects[0]?.type, 'select');
+  }
+
+  // Double-click Fold with invalid row, Step/Activation with row < 0 (resolved from index), and leaf span (no-op)
+  assert.equal(
+    reduceSequenceInteraction(baseState, { type: 'dblclick', hit: hitOf(HitKind.Fold, -1, -1) }, steps, layout).handled,
+    false,
+  );
+  const dblStep = reduceSequenceInteraction(baseState, { type: 'dblclick', hit: hitOf(HitKind.Step, 0, -1) }, steps, layout);
+  assert.equal(dblStep.handled, true);
+  const dblAct = reduceSequenceInteraction(baseState, { type: 'dblclick', hit: hitOf(HitKind.Activation, 0, -1) }, steps, layout);
+  assert.equal(dblAct.handled, true);
+  // Leaf step (row 2 -> a-c-4's b-s-4 has no children)
+  const leafRow = index.spans.get('b-s-4')?.idx ?? -1;
+  const leafStep = steps.stepOfRow[leafRow];
+  assert.equal(
+    reduceSequenceInteraction(baseState, { type: 'dblclick', hit: hitOf(HitKind.Step, leafStep, leafRow) }, steps, layout).handled,
+    false,
+  );
+
+  // Reverse error jump (Shift+E), R without pair, Enter on leaf, I cycling, Escape, unknown key, zoom-density above header
+  const sErrRev = reduceSequenceInteraction(
+    { ...baseState, focusStep: 2 },
+    { type: 'key', key: 'e', shiftKey: true },
+    steps,
+    layout,
+  );
+  assert.ok(sErrRev.state.focusStep > 0);
+  assert.equal(
+    reduceSequenceInteraction({ ...baseState, focusStep: 1 }, { type: 'key', key: 'r' }, steps, layout).handled,
+    true,
+  );
+  assert.equal(
+    reduceSequenceInteraction({ ...baseState, focusStep: leafStep }, { type: 'key', key: 'Enter' }, steps, layout).handled,
+    true,
+  );
+  let st = baseState;
+  for (const expected of ['show', 'hide', 'auto'] as const) {
+    st = reduceSequenceInteraction(st, { type: 'key', key: 'i' }, steps, layout).state;
+    assert.equal(st.internal, expected);
+  }
+  assert.equal(
+    reduceSequenceInteraction(st, { type: 'key', key: 'Escape' }, steps, layout).effects[0]?.type,
+    'select',
+  );
+  assert.equal(
+    reduceSequenceInteraction(st, { type: 'key', key: 'Unbound' }, steps, layout).handled,
+    false,
+  );
+  const zoomed = reduceSequenceInteraction(st, { type: 'zoom-density', factor: 1.2, anchorY: 10 }, steps, layout);
+  assert.equal(zoomed.handled, true);
+
+  // Empty steps guard on keyboard actions
+  const emptyModel = buildSequenceModel(buildSpanIndex(trace(['empty', []])));
+  const emptySteps = projectSteps(emptyModel);
+  const emptyLayout = computeSequenceLayout({ viewWidth: 400, viewHeight: 300, columnCount: 0, rowCount: 0 });
+  for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'e', 'Home', 'End', 'PageDown', 'PageUp']) {
+    const tr = reduceSequenceInteraction(baseState, { type: 'key', key }, emptySteps, emptyLayout);
+    assert.equal(tr.handled, true);
+  }
 });

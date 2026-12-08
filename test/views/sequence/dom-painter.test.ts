@@ -460,3 +460,109 @@ test('destroy() removes stage from host and resets pool stats', () => {
     activeTicks: 0,
   });
 });
+
+test('painter hides pooled slots when shrinking to fewer participants/steps or an empty/zero-size plan', () => {
+  const richIndex = buildSpanIndex(
+    trace(
+      [
+        'svc-a',
+        [
+          span('a1', undefined, 0, 100, {
+            name: 'RootA',
+            kind: SpanKind.Server,
+            events: [event('e1', 10), event('e2', 20)],
+          }),
+          span('a2', 'a1', 15, 60, { name: 'CallB', kind: SpanKind.Client }),
+        ],
+      ],
+      [
+        'svc-b',
+        [
+          span('b1', 'a2', 20, 55, {
+            name: 'WorkB',
+            kind: SpanKind.Server,
+            events: [event('exception', 30)],
+          }),
+        ],
+      ],
+    ),
+  );
+  const richModel = buildSequenceModel(richIndex);
+  const richSteps = projectSteps(richModel);
+  const richLayout = computeSequenceLayout({
+    viewWidth: 800,
+    viewHeight: 400,
+    columnCount: richModel.participants.count,
+    rowCount: richSteps.count,
+  });
+
+  const host = new FakeElement('div');
+  const painter = createSequenceDomPainter(
+    { host: host as unknown as HTMLElement },
+    fakeSequenceClasses(),
+  );
+  const plan = new SequencePlan();
+
+  buildSequencePlan(plan, {
+    steps: richSteps,
+    layout: richLayout,
+    scrollTop: 0,
+    scrollLeft: 0,
+    selection: EMPTY_SPAN_SET,
+    hover: null,
+  });
+  painter.paint(plan, SequenceDirty.All);
+  assert.ok(painter.stats().activeRows > 0);
+  assert.ok(painter.stats().activeActs > 0);
+  assert.ok(painter.stats().activeTicks > 0);
+
+  // Shrink to a 1-participant trace without events -> excess column/activation/tick/row slots hide
+  const smallIndex = buildSpanIndex(
+    trace(['only-one', [span('o1', undefined, 0, 10, { name: 'Solo', kind: SpanKind.Server })]]),
+  );
+  const smallModel = buildSequenceModel(smallIndex);
+  const smallSteps = projectSteps(smallModel);
+  const smallLayout = computeSequenceLayout({
+    viewWidth: 800,
+    viewHeight: 400,
+    columnCount: smallModel.participants.count,
+    rowCount: smallSteps.count,
+  });
+  buildSequencePlan(plan, {
+    steps: smallSteps,
+    layout: smallLayout,
+    scrollTop: 0,
+    scrollLeft: 0,
+    selection: EMPTY_SPAN_SET,
+    hover: null,
+  });
+  painter.paint(plan, SequenceDirty.All);
+  assert.equal(painter.stats().activeTicks, 0);
+
+  // Repaint empty plan -> triggers hideAllPools()
+  const emptyPlan = new SequencePlan();
+  painter.paint(emptyPlan, SequenceDirty.All);
+  assert.deepEqual(
+    {
+      activeRows: painter.stats().activeRows,
+      activeActs: painter.stats().activeActs,
+      activeTicks: painter.stats().activeTicks,
+    },
+    { activeRows: 0, activeActs: 0, activeTicks: 0 },
+  );
+
+  // Repaint rich plan again -> re-shows pooled slots from hidden state
+  buildSequencePlan(plan, {
+    steps: richSteps,
+    layout: richLayout,
+    scrollTop: 0,
+    scrollLeft: 0,
+    selection: EMPTY_SPAN_SET,
+    hover: null,
+  });
+  painter.paint(plan, SequenceDirty.All);
+  assert.ok(painter.stats().activeRows > 0);
+  assert.ok(painter.stats().activeTicks > 0);
+
+  painter.destroy();
+});

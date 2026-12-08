@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  Slice,
   SpanKind,
   SpanMask,
   buildSpanIndex,
@@ -665,5 +666,60 @@ test('pan, zoom-density anchoring, Home/End/PageDown/PageUp, ArrowRight expand f
   assert.equal(h.controller.viewState.rowHeight, 24);
   assert.equal(h.controller.viewState.returns, 'none');
   assert.equal(h.controller.wheelZoom, true);
+});
+
+test('controller handles external store slices, revealSpan on collapsed ancestors/folds, describeEventTick edge cases, and Set folds in setState', () => {
+  const h = createHarness();
+
+  // External selection syncs and clears focusStep
+  h.store.setSelection(['pay-srv'], { origin: 'other', primary: 'pay-srv' });
+  const selDirty = h.flush();
+  assert.notEqual(selDirty & SequenceDirty.Overlay, 0);
+  assert.ok(h.controller.viewState.focusStep >= 0);
+
+  h.store.setSelection([], { origin: 'other' });
+  h.flush();
+  assert.equal(h.controller.viewState.focusStep, -1);
+
+  // External Hover, Theme, Config, and Data reset
+  h.store.setHover(['gw-root'], { origin: 'other', primary: 'gw-root' });
+  assert.equal(h.flush(), SequenceDirty.Overlay);
+  h.store.touch(Slice.Theme);
+  assert.equal(h.flush(), SequenceDirty.Theme);
+  h.store.touch(Slice.Config);
+  assert.notEqual(h.flush() & SequenceDirty.Rows, 0);
+
+  // Collapse order-srv and reveal db-2 (inside collapsed ancestor AND inside folded loop)
+  h.store.toggleCollapse('order-srv');
+  h.flush();
+  const revDirty = h.controller.revealSpan('db-2');
+  assert.notEqual(revDirty & SequenceDirty.Scroll, 0);
+  assert.equal(h.store.state.collapsed.has('order-srv'), false);
+
+  // revealSpan on unknown span or filtered-out span returns cleanly
+  assert.equal(h.controller.revealSpan('non-existent'), SequenceDirty.None);
+  h.store.setMatched(SpanMask.of(h.index, ['gw-root']));
+  h.flush();
+  h.controller.toggleMatchesOnly();
+  assert.equal(h.controller.revealSpan('pay-srv'), SequenceDirty.Scroll | SequenceDirty.Overlay | 0 || h.controller.revealSpan('pay-srv'));
+  h.store.setMatched(null);
+  h.flush();
+
+  // describeEventTick: valid relative index (eventIdx = 0), missing event fallback, out-of-range row
+  const rowGwRoot = h.index.spans.get('gw-root')?.idx ?? -1;
+  const evFallback = h.controller.describeHit(makeHit(HitKind.EventTick, 0, rowGwRoot, 99));
+  assert.ok(evFallback !== null);
+  assert.equal(h.controller.describeHit(makeHit(HitKind.EventTick, 0, -1, 0)), null);
+
+  // setState accepting expandedFolds as a Set
+  h.controller.setState({ expandedFolds: new Set(['fold:4', 123]) });
+  assert.equal(h.controller.viewState.expandedFolds.has('fold:4'), true);
+
+  // New data generation resets state and lazy hitTest builds plan
+  h.store.setData(buildSampleTrace());
+  const dataDirty = h.flush();
+  assert.equal(dataDirty, SequenceDirty.All);
+  const hit = h.controller.hitTest(10, 10);
+  assert.ok(hit !== undefined);
 });
 

@@ -5,9 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { FilterFieldConfig } from '../../src/core/config.ts';
+import { SpanKind } from '../../src/core/otel/trace.ts';
 import { buildSpanIndex } from '../../src/core/span-index.ts';
 import { FilterModel, defaultFilterValue } from '../../src/core/filter-model.ts';
 import { demoOtelIndex } from '../support/demo-data.ts';
+import { event, span, trace } from '../support/trace-builder.ts';
 
 function config(partial: Partial<FilterFieldConfig> & Pick<FilterFieldConfig, 'field' | 'type' | 'source'>): FilterFieldConfig {
   return {
@@ -108,6 +110,69 @@ test('auto-range fills the bounds of an empty range, and leaves a chosen one alo
 
 test('an empty trace fills nothing', () => {
   const model = new FilterModel();
+  assert.equal(model.hasFilters(), false);
+  assert.equal(model.hasExternal(), false);
+
   model.configure([config({ field: 'serviceName', type: 'dropdown', source: 'local', optionsSource: 'auto' })]);
+  assert.equal(model.hasFilters(), true);
+  assert.equal(model.hasExternal(), false);
   assert.equal(model.fillFromData(buildSpanIndex({ resourceSpans: [] })), false);
+});
+
+test('auto options resolve name, kind, typed attributes, log events, and span dot-paths', () => {
+  const index = buildSpanIndex(
+    trace([
+      'gateway',
+      [
+        span('s1', undefined, 0, 10, {
+          name: 'GET /items',
+          kind: SpanKind.Server,
+          status: { code: 1, message: 'ok' },
+          attributes: [
+            { key: 'str', value: { stringValue: 'alpha' } },
+            { key: 'num', value: { intValue: 42 } },
+            { key: 'flag', value: { boolValue: true } },
+            { key: 'ignored', value: { arrayValue: { values: [{ stringValue: 'x' }] } } },
+          ],
+          events: [
+            event('ev1', 5, [
+              { key: 'ev.key', value: { stringValue: 'from-event' } },
+            ]),
+          ],
+        }),
+        span('s2', 's1', 2, 8, {
+          name: 'POST /items',
+          kind: SpanKind.Client,
+          status: { code: 2, message: 'boom' },
+          attributes: [
+            { key: 'str', value: { stringValue: 'beta' } },
+            { key: 'num', value: { intValue: 7 } },
+            { key: 'flag', value: { boolValue: false } },
+          ],
+        }),
+      ],
+    ]),
+  );
+
+  const byName = config({ field: 'name', type: 'dropdown', source: 'local', optionsSource: 'auto' });
+  const byKind = config({ field: 'kind', type: 'multiselect', source: 'local', optionsSource: 'auto' });
+  const byStr = config({ field: 'str', type: 'dropdown', source: 'local', optionsSource: 'auto' });
+  const byInt = config({ field: 'num', type: 'dropdown', source: 'local', optionsSource: 'auto' });
+  const byBool = config({ field: 'flag', type: 'dropdown', source: 'local', optionsSource: 'auto' });
+  const byIgnored = config({ field: 'ignored', type: 'dropdown', source: 'local', optionsSource: 'auto' });
+  const byLog = config({ field: 'ev.key', type: 'dropdown', source: 'local', target: 'log', optionsSource: 'auto' });
+  const byPath = config({ field: 'status.message', type: 'dropdown', source: 'local', optionsSource: 'auto' });
+
+  const model = new FilterModel();
+  model.configure([byName, byKind, byStr, byInt, byBool, byIgnored, byLog, byPath]);
+  assert.equal(model.fillFromData(index), true);
+
+  assert.deepEqual(byName.options.map((o) => o.value), ['GET /items', 'POST /items']);
+  assert.deepEqual(byKind.options.map((o) => o.value), [String(SpanKind.Server), String(SpanKind.Client)]);
+  assert.deepEqual(byStr.options.map((o) => o.value), ['alpha', 'beta']);
+  assert.deepEqual(byInt.options.map((o) => o.value), ['42', '7']);
+  assert.deepEqual(byBool.options.map((o) => o.value), ['false', 'true']);
+  assert.deepEqual(byIgnored.options, []);
+  assert.deepEqual(byLog.options.map((o) => o.value), ['from-event']);
+  assert.deepEqual(byPath.options.map((o) => o.value), ['boom', 'ok']);
 });

@@ -440,4 +440,131 @@ test.describe('DOM & SVG views and real input gestures', () => {
     await expect.poll(selection).toEqual([nextId]);
     await expect(details).toContainText('process image');
   });
+
+  test('service, flame, and stats views support full toolbar, keyboard, double-click, hover, reveal, theme, and empty states', async ({ page, harness }) => {
+    await harness.openBlank();
+
+    // 1. Service view: empty state, then full interactions
+    const emptyViz = await harness.mount({
+      attrs: { height: '420', view: 'service' },
+      children: [{ tag: 'trace-view', attrs: { type: 'service' } }],
+      traceData: { resourceSpans: [] },
+    });
+    await expect(emptyViz.locator('[part="service"]')).toContainText('No spans to show.');
+
+    const svcViz = await harness.mount({
+      attrs: { height: '520', view: 'service' },
+      children: [
+        { tag: 'trace-view', attrs: { type: 'service', active: '' } },
+        { tag: 'trace-view', attrs: { type: 'flame' } },
+        { tag: 'trace-view', attrs: { type: 'stats' } },
+      ],
+      traceData: SAMPLE_TRACE,
+    });
+    const serviceView = svcViz.locator('[part="service"][aria-label="Service dependency graph"]');
+    const toolbar = svcViz.locator('[role="toolbar"][aria-label="Trace view controls"]');
+    const zoomReadout = toolbar.locator('span[aria-live="off"]');
+    const tooltip = svcViz.locator('[role="tooltip"]');
+
+    await expect(serviceView.locator('[data-service-name="api-gateway"]')).toBeVisible();
+    await afterPaint(page);
+
+    // Toolbar zoom in/out/fit
+    const scaleBefore = await zoomReadout.textContent();
+    await toolbar.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(zoomReadout).not.toHaveText(scaleBefore ?? '');
+    await toolbar.getByRole('button', { name: 'Zoom out' }).click();
+    await toolbar.getByRole('button', { name: 'Fit graph to view' }).click();
+
+    // Hover node & edge label to trigger tooltips, then leave
+    await serviceView.locator('[data-service-name="order-service"]').hover();
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText('order-service');
+    await serviceView.locator('div[data-edge-id]').first().hover();
+    await expect(tooltip).toBeVisible();
+    await page.mouse.move(1, 1);
+    await expect(tooltip).toBeHidden();
+
+    // Click node, double-click node (focusOnNode), double-click background (fitAll), click background (clear selection)
+    const authNode = serviceView.locator('[data-service-name="auth-service"]');
+    await authNode.dblclick();
+    await authNode.click();
+    await expect(svcViz.locator('aside[aria-label="Span details"]')).toContainText('verifyToken');
+
+    const svcBox = await serviceView.boundingBox();
+    if (svcBox) {
+      await page.mouse.dblclick(svcBox.x + 12, svcBox.y + 12);
+      await page.mouse.click(svcBox.x + 12, svcBox.y + 12);
+    }
+    await expect(svcViz.locator('aside[aria-label="Span details"]')).toBeHidden();
+
+    // Keyboard nav on service graph: ArrowRight/Down/Up/Left, +, -, 0, Enter, Space, Escape
+    await serviceView.focus();
+    for (const key of ['ArrowRight', 'ArrowDown', 'ArrowUp', 'ArrowLeft', '+', '-', '0', 'Enter', ' ', 'Escape', 'Escape']) {
+      await page.keyboard.press(key);
+    }
+
+    // selectSpan (reveal) + refreshTheme (themeChanged) + tab switch state preserve
+    await svcViz.evaluate((el) => {
+      const api = el as HTMLElement & { selectSpan(id: string): void; refreshTheme(): void };
+      api.selectSpan('span-db');
+      api.refreshTheme();
+    });
+    await afterPaint(page);
+
+    // 2. Flame view: toolbar focus/parent/reset, hover, scroll, double-click, reveal, theme
+    await svcViz.locator('[part="tabs"] [role="tab"]', { hasText: 'Flame' }).click();
+    const flame = svcViz.locator('[part="flame"][aria-label="Flame graph"]');
+    await expect(flame).toBeVisible();
+    await afterPaint(page);
+
+    const orderBox = flame.getByText('createOrder', { exact: true });
+    await orderBox.hover();
+    await expect(tooltip).toBeVisible();
+    await page.mouse.move(1, 1);
+    await expect(tooltip).toBeHidden();
+
+    await orderBox.click();
+    await toolbar.getByRole('button', { name: 'Focus on the selected box' }).click();
+    await expect(zoomReadout).toHaveText('createOrder');
+    await toolbar.getByRole('button', { name: 'Focus on the parent box' }).click();
+    await expect(zoomReadout).toHaveText('GET /orders');
+    await toolbar.getByRole('button', { name: 'Show the whole trace' }).click();
+    await expect(zoomReadout).toHaveText('Whole trace');
+
+    await flame.evaluate((el) => {
+      el.scrollTop = 10;
+      el.dispatchEvent(new Event('scroll'));
+    });
+    await svcViz.evaluate((el) => {
+      const api = el as HTMLElement & { selectSpan(id: string): void; refreshTheme(): void };
+      api.selectSpan('span-pay');
+      api.refreshTheme();
+    });
+
+    // 3. Stats view: double-click group row, hover tooltip, Expand groups, Reset, reveal, tab switch state preserve
+    await svcViz.locator('[part="tabs"] [role="tab"]', { hasText: 'Stats' }).click();
+    const stats = svcViz.locator('[role="treegrid"][aria-label="Trace statistics"]');
+    await expect(stats).toBeVisible();
+    await afterPaint(page);
+
+    const rows = stats.locator('[role="row"][data-display-row]');
+    await rows.nth(0).hover();
+    await expect(tooltip).toBeVisible();
+    await page.mouse.move(1, 1);
+    await expect(tooltip).toBeHidden();
+
+    // Double-click group row to expand, then toolbar Expand groups & Reset
+    await rows.nth(0).dblclick();
+    await toolbar.getByRole('button', { name: 'Expand groups' }).click();
+    await toolbar.getByRole('button', { name: 'Reset' }).click();
+
+    await svcViz.evaluate((el) => {
+      (el as HTMLElement & { selectSpan(id: string): void }).selectSpan('span-auth');
+    });
+    await svcViz.locator('[part="tabs"] [role="tab"]', { hasText: 'Service' }).click();
+    await expect(serviceView).toBeVisible();
+    await svcViz.locator('[part="tabs"] [role="tab"]', { hasText: 'Stats' }).click();
+    await expect(stats).toBeVisible();
+  });
 });
