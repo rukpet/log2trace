@@ -12,9 +12,11 @@ const CLAUDE_ARGS = ['-p', '--tools', '', '--strict-mcp-config', '--no-session-p
 // `--input-format stream-json`, which is the documented headless protocol for reading prompts from stdin.
 const AGY_ARGS = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands'];
 /**
- * Ephemeral `--settings` written per request for `agy`: `agy` has no `--tools ''` or `--no-session-persistence`
- * flag, so `toolPermission: "strict"`, `agentMode: ""`, `allowNonWorkspaceAccess: false`, and explicit
- * `permissions.deny` wildcards block all shell, file, web, and MCP tool calls (Deny > Ask > Allow).
+ * Ephemeral `--settings` written per request for `agy`: `agy` has no `--tools ''`, `--no-session-persistence`,
+ * or catch-all deny rule, so this enables `toolPermission: "strict"`, `agentMode: ""`, `allowNonWorkspaceAccess: false`,
+ * and `disableSlashCommands: true` while denying every permission class `agy` supports (`command`, `read_file`,
+ * `write_file`, `read_url`, `execute_url`, `mcp`). Built-in tools outside those permission classes (`search_web`,
+ * `invoke_subagent`, `list_dir`, `find_by_name`, `grep_search`, and `browser_*` internals) remain visible to the model.
  */
 export const AGY_LOCKDOWN_SETTINGS = {
   agentMode: '',

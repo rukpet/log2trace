@@ -195,6 +195,11 @@ function killTree(child) {
   }
 }
 
+/** Remove a temporary advice working directory after its CLI process exits, retrying on Windows EBUSY. */
+function removeTempDir(dir) {
+  fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }, () => {});
+}
+
 /**
  * Run a CLI advisor (`claude` or `agy`) in `cwd` with the prompt on standard input; resolves to its
  * stdout text. Rejects with an Error whose `code` is `'timeout'`, `'failed'`, `'missing'` when the
@@ -204,14 +209,30 @@ function killTree(child) {
 function runCliAdvisor(provider, invocation, cwd, prompt, res, signal) {
   return new Promise((resolve, reject) => {
     const fail = (code, message) => reject(Object.assign(new Error(message), { code }));
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      removeTempDir(cwd);
+    };
     // A newer request already took the place of this one, while its body was still being read.
     if (signal.aborted) {
+      cleanup();
       fail('superseded', 'a newer mapping request replaced this one');
       return;
     }
-    const child = invocation.shell
-      ? spawn(invocation.spawnFile, { shell: true, windowsHide: true, cwd })
-      : spawn(invocation.spawnFile, invocation.spawnArgs, { windowsHide: true, cwd });
+    let child;
+    try {
+      child = invocation.shell
+        ? spawn(invocation.spawnFile, { shell: true, windowsHide: true, cwd })
+        : spawn(invocation.spawnFile, invocation.spawnArgs, { windowsHide: true, cwd });
+    } catch (error) {
+      cleanup();
+      fail(error.code === 'ENOENT' ? 'missing' : 'failed', `could not start ${provider}: ${error.message}`);
+      return;
+    }
+    child.once('close', cleanup);
+    child.once('error', cleanup);
     let output = '';
     let errors = '';
     let settled = false;
@@ -304,8 +325,10 @@ async function answerMappingAdvice(req, res, signal, requestedProvider) {
   const schemaText = schemaValue !== null && typeof schemaValue === 'object' && !Array.isArray(schemaValue) ? JSON.stringify(schemaValue) : '';
   const started = Date.now();
   const seconds = () => ((Date.now() - started) / 1000).toFixed(1);
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'log2trace-advice-'));
+  let cwd;
+  let ownedByRunner = false;
   try {
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'log2trace-advice-'));
     let settingsFilePath;
     let schemaFilePath;
     if (provider === 'agy') {
@@ -326,6 +349,7 @@ async function answerMappingAdvice(req, res, signal, requestedProvider) {
     const fields = countFields(profile);
     adviceLog(`request (${provider}): ${(Buffer.byteLength(body) / 1024).toFixed(1)} KB, prompt ${prompt.length} characters, ${fields === undefined ? 'no profile fields' : `${fields} fields`}, schema ${invocation.schemaEnforced ? 'enforced' : `not enforced (${invocation.notEnforcedReason})`}`);
     adviceLog(`starting ${command.file}${command.prefixArgs.length > 0 ? ` ${command.prefixArgs.join(' ')}` : ''}${invocation.shell ? ' (through a shell)' : ''}`);
+    ownedByRunner = true;
     const output = await runCliAdvisor(provider, invocation, cwd, prompt, res, signal);
     let answer;
     if (provider === 'claude') {
@@ -363,7 +387,7 @@ async function answerMappingAdvice(req, res, signal, requestedProvider) {
       ? `${provider} could not be started on this server.`
       : String(error.message).slice(0, 300));
   } finally {
-    fs.rm(cwd, { recursive: true, force: true }, () => {});
+    if (cwd !== undefined && !ownedByRunner) removeTempDir(cwd);
   }
 }
 
