@@ -519,3 +519,71 @@ test('deep chain of 50,000 nested spans completes projectSteps without stack ove
   assert.equal(steps.act.count, count);
   assert.equal(steps.depth[count - 1], count);
 });
+
+test('time-window elision handles matchesOnly pruning, non-candidate wrappers (out-of-window vs in-window), and returns="errors"', () => {
+  const index = buildSpanIndex(
+    trace(
+      [
+        'api',
+        [
+          span('root', undefined, 0, 200, { name: 'root', kind: SpanKind.Server }),
+          // Unmatched out-of-window call (skipped when matchesOnly=true)
+          span('unmatched-early', 'root', 2, 8, {
+            name: 'unmatched',
+            kind: SpanKind.Client,
+            attributes: [kv('db.system', 'redis')],
+          }),
+          // Matched out-of-window internal wrapper with no in-window children (coalesced)
+          span('wrap-out', 'root', 10, 20, { name: 'wrap-out', kind: SpanKind.Internal }),
+          span('wrap-out-cli', 'wrap-out', 12, 18, {
+            name: 'wrap-out-cli',
+            kind: SpanKind.Client,
+            attributes: [kv('db.system', 'redis')],
+          }),
+          // Out-of-window call before wrapper that holds an in-window descendant
+          span('early-cand', 'root', 22, 30, {
+            name: 'early-cand',
+            kind: SpanKind.Client,
+            attributes: [kv('db.system', 'redis')],
+          }),
+          // Internal wrapper (hidden candidate) containing an in-window failing callee -> stops elision coalescing
+          span('wrap-in', 'root', 45, 120, { name: 'wrap-in', kind: SpanKind.Internal }),
+          span('in-win-err', 'wrap-in', 60, 110, {
+            name: 'db-fail',
+            kind: SpanKind.Client,
+            attributes: [kv('db.system', 'postgres')],
+            status: { code: 2 },
+          }),
+        ],
+      ],
+    ),
+  );
+
+  const model = buildSequenceModel(index);
+  const matched = SpanMask.of(index, ['early-cand', 'wrap-out-cli', 'in-win-err']);
+
+  // matchesOnly=true + window [50, 150] + returns='errors'
+  const steps = projectSteps(model, null, matched, { t0: 50, t1: 150 }, {
+    internal: 'hide',
+    matchesOnly: true,
+    returns: 'errors',
+  });
+
+  const elidedSteps = [];
+  let returnSteps = 0;
+  for (let s = 0; s < steps.count; s++) {
+    if (steps.kind[s] === StepKind.Elided) elidedSteps.push(s);
+    if (steps.kind[s] === StepKind.Return) returnSteps++;
+  }
+  assert.ok(elidedSteps.length >= 1);
+  // Only in-win-err fails -> 1 error Return step emitted
+  assert.equal(returnSteps, 1);
+
+  // Unfiltered window [50, 150] with wrapper-stop and Context flag coverage when matchesBefore=null
+  const fullWindow = projectSteps(model, null, null, { t0: 50, t1: 150 }, { internal: 'hide' });
+  let sawElided = false;
+  for (let s = 0; s < fullWindow.count; s++) {
+    if (fullWindow.kind[s] === StepKind.Elided) sawElided = true;
+  }
+  assert.equal(sawElided, true);
+});

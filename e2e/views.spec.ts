@@ -485,7 +485,10 @@ test.describe('DOM & SVG views and real input gestures', () => {
     await page.mouse.move(1, 1);
     await expect(tooltip).toBeHidden();
 
-    // Click node, double-click node (focusOnNode), double-click background (fitAll), click background (clear selection)
+    // Click edge, node, double-click node (focusOnNode), double-click background (fitAll), click background (clear selection)
+    await serviceView.locator('div[data-edge-id]').first().click();
+    await expect(svcViz.locator('aside[aria-label="Span details"]')).toBeVisible();
+
     const authNode = serviceView.locator('[data-service-name="auth-service"]');
     await authNode.dblclick();
     await authNode.click();
@@ -498,8 +501,9 @@ test.describe('DOM & SVG views and real input gestures', () => {
     }
     await expect(svcViz.locator('aside[aria-label="Span details"]')).toBeHidden();
 
-    // Keyboard nav on service graph: ArrowRight/Down/Up/Left, +, -, 0, Enter, Space, Escape
+    // Keyboard nav on service graph: Enter without selection, Arrow keys, +, -, 0, Enter, Space, Escape x2
     await serviceView.focus();
+    await page.keyboard.press('Enter');
     for (const key of ['ArrowRight', 'ArrowDown', 'ArrowUp', 'ArrowLeft', '+', '-', '0', 'Enter', ' ', 'Escape', 'Escape']) {
       await page.keyboard.press(key);
     }
@@ -511,6 +515,41 @@ test.describe('DOM & SVG views and real input gestures', () => {
       api.refreshTheme();
     });
     await afterPaint(page);
+
+    // Swap to smaller single-service trace, let rebuildGraph() paint it, then restore full trace
+    await svcViz.evaluate((el) => {
+      const api = el as HTMLElement & { traceData: unknown };
+      api.traceData = {
+        resourceSpans: [
+          {
+            resource: { attributes: [{ key: 'service.name', value: { stringValue: 'solo-svc' } }] },
+            scopeSpans: [
+              {
+                scope: { name: 'e2e' },
+                spans: [
+                  {
+                    traceId: 'trace-solo',
+                    spanId: 'solo-root',
+                    name: 'SoloOp',
+                    kind: 2,
+                    startTimeUnixNano: '1768471200000000000',
+                    endTimeUnixNano: '1768471200050000000',
+                    attributes: [],
+                    status: { code: 1 },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+    });
+    await expect(serviceView.locator('[data-service-name="solo-svc"]')).toBeVisible();
+    await afterPaint(page);
+    await svcViz.evaluate((el, full) => {
+      (el as HTMLElement & { traceData: unknown }).traceData = full;
+    }, SAMPLE_TRACE);
+    await expect(serviceView.locator('[data-service-name="api-gateway"]')).toBeVisible();
 
     // 2. Flame view: toolbar focus/parent/reset, hover, scroll, double-click, reveal, theme
     await svcViz.locator('[part="tabs"] [role="tab"]', { hasText: 'Flame' }).click();
@@ -566,5 +605,83 @@ test.describe('DOM & SVG views and real input gestures', () => {
     await expect(serviceView).toBeVisible();
     await svcViz.locator('[part="tabs"] [role="tab"]', { hasText: 'Stats' }).click();
     await expect(stats).toBeVisible();
+
+    // 4. Deep narrow Flame stack + Waterfall interactions (culling, pool recycling, narrow reveal, empty-click, Waterfall optionsChanged)
+    const baseNs = 1768471200000000000n;
+    const deepSpans = Array.from({ length: 30 }, (_, d) => ({
+      traceId: 'trace-deep',
+      spanId: `deep-${d}`,
+      ...(d > 0 ? { parentSpanId: `deep-${d - 1}` } : {}),
+      name: `Level${d}`,
+      kind: 1,
+      startTimeUnixNano: String(baseNs + BigInt(d) * 1_000n),
+      endTimeUnixNano: String(baseNs + (d === 29 ? BigInt(d) * 1_000n + 10n : 10_000_000_000n - BigInt(d) * 1_000n)),
+      attributes: [],
+      status: { code: 1 },
+    }));
+    const deepViz = await harness.mount({
+      attrs: { height: '240', view: 'flame' },
+      children: [
+        { tag: 'trace-view', attrs: { type: 'flame', active: '' } },
+        { tag: 'trace-view', attrs: { type: 'waterfall' } },
+      ],
+      traceData: {
+        resourceSpans: [
+          {
+            resource: { attributes: [{ key: 'service.name', value: { stringValue: 'deep-svc' } }] },
+            scopeSpans: [{ scope: { name: 'e2e' }, spans: deepSpans }],
+          },
+        ],
+      },
+    });
+    const deepFlame = deepViz.locator('[part="flame"][aria-label="Flame graph"]');
+    await expect(deepFlame.getByText('Level0', { exact: true })).toBeVisible();
+    await afterPaint(page);
+
+    // Scroll deep stack down and back up to cull offscreen boxes and reuse pooled DOM nodes
+    await deepFlame.evaluate((el) => {
+      el.scrollTop = 450;
+      el.dispatchEvent(new Event('scroll'));
+    });
+    await afterPaint(page);
+    await deepFlame.evaluate((el) => {
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event('scroll'));
+    });
+    await afterPaint(page);
+
+    // Reveal the ultra-narrow bottom leaf span (triggers auto-focus in showBox), click empty stage, then key nav
+    await deepViz.evaluate((el) => {
+      (el as HTMLElement & { selectSpan(id: string): void }).selectSpan('deep-29');
+    });
+    await afterPaint(page);
+    const flameBox = await deepFlame.boundingBox();
+    if (flameBox) {
+      await page.mouse.click(flameBox.x + flameBox.width - 10, flameBox.y + flameBox.height - 10);
+    }
+    await deepFlame.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('f');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
+    // Switch to Waterfall: test doubleClick via coordinates (overlay scroller), reveal, Escape, and optionsChanged
+    await deepViz.locator('[part="tabs"] [role="tab"]', { hasText: 'Waterfall' }).click();
+    await expect(waterfallRows(deepViz).first()).toBeVisible();
+    const wfRowBox = await waterfallRows(deepViz).first().boundingBox();
+    if (wfRowBox) {
+      await page.mouse.dblclick(wfRowBox.x + wfRowBox.width / 2, wfRowBox.y + wfRowBox.height / 2);
+    }
+    await deepViz.locator('[part="plot"]').focus();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await deepViz.evaluate((el) => {
+      const api = el as HTMLElement & { selectSpan(id: string): void };
+      api.selectSpan('deep-2');
+      const wfCarrier = el.querySelector('trace-view[type="waterfall"]');
+      wfCarrier?.setAttribute('span-height', '28');
+    });
+    await afterPaint(page);
   });
 });

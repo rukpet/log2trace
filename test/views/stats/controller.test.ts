@@ -234,3 +234,59 @@ test('toggleExpandAll, external store updates, hover, clamping, and full keyboar
   assert.equal(controller.allGroupsExpanded(), false);
   assert.equal(controller.handleNavigationKey('ArrowDown').handled, false);
 });
+
+test('stats controller edge cases: unset-focus arrows, invalid setState, and spanId scroll anchor across resort', () => {
+  const spans = [];
+  for (let i = 0; i < 20; i++) {
+    spans.push(
+      span(`s-${i}`, i === 0 ? undefined : 's-0', i * 10, i * 10 + 9 + (20 - i), {
+        name: `Op-${String(i).padStart(2, '0')}`,
+        kind: SpanKind.Internal,
+      }),
+    );
+  }
+  const index = buildSpanIndex(trace(['svc', spans]));
+  const store = createTraceStore();
+  store.setData(index);
+  store.flushSync();
+
+  const scrolls: Array<{ top: number; left?: number }> = [];
+  const controller = new StatsController({
+    store,
+    origin: 'stats-anchor',
+    onScrollTo: (top, left) => scrolls.push({ top, left }),
+  });
+  controller.setViewport(800, 120);
+  controller.ensureProjection();
+
+  // focusRow < 0 on ArrowLeft / ArrowRight
+  assert.equal(controller.viewState.focusRow, -1);
+  assert.equal(controller.handleNavigationKey('ArrowLeft').handled, false);
+  assert.equal(controller.handleNavigationKey('ArrowRight').handled, true);
+  assert.equal(controller.viewState.focusRow, 0);
+
+  // Switch to flat 'none' mode so focused row is a DisplayRowKind.Span and scroll down to trigger spanId anchor
+  controller.setGroupBy('none');
+  controller.setScroll(120, 40);
+  controller.selectDisplayRow(6);
+  controller.toggleSort('name');
+  assert.ok(scrolls.length > 0);
+  // ArrowRight / ArrowLeft on leaf span row in flat mode are no-ops
+  assert.equal(controller.handleNavigationKey('ArrowRight').handled, true);
+  assert.equal(controller.handleNavigationKey('ArrowLeft').handled, true);
+
+  // setState ignores null and filters non-strings in expandedGroups while clamping scroll
+  const before = controller.getState();
+  controller.setState(null);
+  assert.deepEqual(controller.getState(), before);
+  controller.setState({
+    ...before,
+    groupBy: 'service-operation',
+    expandedGroups: ['svc|Op-00', 42],
+    scrollTop: 99999,
+    scrollLeft: -20,
+    focusRow: 0,
+  });
+  assert.deepEqual(controller.getState().expandedGroups, ['svc|Op-00']);
+  assert.equal(controller.viewState.scrollLeft, 0);
+});

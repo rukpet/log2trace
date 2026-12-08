@@ -754,3 +754,20 @@ test('restoring a state, and revealing a span in a collapsed lane, clear the hov
   assert.equal(r.view.state.hover, null);
   assert.equal(r.store.state.hover, null);
 });
+
+test('summaries getter, invalid reveal, and filtered summary describeHit', () => {
+  const h = harness();
+  assert.ok(h.view.summaries.steps(0, null) !== null);
+  assert.equal(h.view.reveal('nonexistent-span').handled, false);
+
+  // Filtered Summary ('Matching in flight')
+  h.store.setMatched(SpanMask.of(h.view.index, ['w']));
+  h.flush();
+  const webLane = h.view.model.names.indexOf('web');
+  h.view.input({ type: 'laneMode', lane: webLane, mode: LaneMode.Collapsed });
+  h.paint();
+  const sumHit = h.view.hit(PLOT_LEFT + 300, 50);
+  assert.equal(sumHit.part, HitPart.Summary);
+  const sumInfo = h.view.describeHit(sumHit);
+  assert.ok(sumInfo?.sections[0]?.rows?.some(([k]) => k === 'Matching in flight'));
+});

@@ -319,4 +319,40 @@ test.describe('Shell chrome, events & accessibility', () => {
       flamePainterNull: true,
     });
   });
+
+  test('view tablist supports ArrowRight, ArrowLeft, End, Home, and ignores unhandled keys', async ({ page, harness }) => {
+    await harness.openBlank();
+    const viz = await harness.mount({
+      attrs: { height: '480' },
+      children: [
+        { tag: 'trace-view', attrs: { type: 'waterfall', active: '' } },
+        { tag: 'trace-view', attrs: { type: 'flame' } },
+        { tag: 'trace-view', attrs: { type: 'stats' } },
+      ],
+      traceData: SAMPLE_TRACE,
+    });
+
+    const tabs = viz.locator('[part="tabs"] [role="tab"]');
+    await expect(tabs).toHaveCount(3);
+    await tabs.nth(0).focus();
+
+    await page.keyboard.press('ArrowRight');
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(viz).toHaveAttribute('view', 'flame');
+
+    await page.keyboard.press('End');
+    await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
+    await expect(viz).toHaveAttribute('view', 'stats');
+
+    await page.keyboard.press('ArrowLeft');
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(viz).toHaveAttribute('view', 'flame');
+
+    await page.keyboard.press('Home');
+    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+    await expect(viz).toHaveAttribute('view', 'waterfall');
+
+    await page.keyboard.press('a');
+    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
+  });
 });

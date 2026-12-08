@@ -18,7 +18,7 @@ import {
 } from '../../../src/views/sequence/model/layout.ts';
 import { buildSequenceModel } from '../../../src/views/sequence/model/messages.ts';
 import { GATE_NAME } from '../../../src/views/sequence/model/participants.ts';
-import { projectSteps } from '../../../src/views/sequence/model/steps.ts';
+import { projectSteps, StepFlag, StepKind } from '../../../src/views/sequence/model/steps.ts';
 import {
   ArrowHeadKind,
   PlanStateFlag,
@@ -35,7 +35,7 @@ import {
   createInitialSequenceViewState,
   reduceSequenceInteraction,
 } from '../../../src/views/sequence/model/interaction.ts';
-import { event, span, trace } from '../../support/trace-builder.ts';
+import { event, kv, span, trace } from '../../support/trace-builder.ts';
 
 test('buildSequencePlan populates columns, visible steps, activations, and span event ticks', () => {
   const index = buildSpanIndex(
@@ -581,4 +581,187 @@ test('reduceSequenceInteraction covers hover, dblclick edge cases, empty-step ke
     const tr = reduceSequenceInteraction(baseState, { type: 'key', key }, emptySteps, emptyLayout);
     assert.equal(tr.handled, true);
   }
+});
+
+test('buildSequencePlan grows capacities (>16 cols, >64 steps/acts/ticks), formats ×N nest badges, and handles openChain scroll & zero-height viewport', () => {
+  const services: Array<[string, ReturnType<typeof span>[]]> = [];
+  const rootEvents = Array.from({ length: 72 }, (_, idx) =>
+    event(idx === 10 ? 'exception' : `ev-${idx}`, idx + 1),
+  );
+  const rootSpans = [
+    span('s-0', undefined, 0, 5000, {
+      name: 'RootOp',
+      kind: SpanKind.Server,
+      events: rootEvents,
+    }),
+  ];
+  // 8 deeply nested self-calls on svc-0 to push nest > MAX_NEST
+  for (let d = 1; d <= 8; d++) {
+    rootSpans.push(
+      span(`self-${d}`, d === 1 ? 's-0' : `self-${d - 1}`, d * 2, 100 - d, {
+        name: `Self-${d}`,
+        kind: SpanKind.Internal,
+        attributes: [kv('internal', 'true')],
+      }),
+    );
+  }
+  services.push(['svc-0', rootSpans]);
+
+  // 19 additional services (20+ columns) chained with multiple cross-service calls to exceed 64 steps and 64 activations
+  for (let i = 1; i <= 19; i++) {
+    const spansForSvc = [];
+    for (let k = 0; k < 4; k++) {
+      const id = `svc-${i}-op-${k}`;
+      const parentId = i === 1 ? 's-0' : `svc-${i - 1}-op-${k}`;
+      spansForSvc.push(
+        span(id, parentId, 200 + i * 50 + k * 20, 400 + i * 50 + k * 20, {
+          name: `Call-${i}-${k}`,
+          kind: SpanKind.Server,
+          status: i === 2 && k === 0 ? { code: 2 } : { code: 1 },
+        }),
+      );
+    }
+    services.push([`svc-${String(i).padStart(2, '0')}`, spansForSvc]);
+  }
+
+  const index = buildSpanIndex(trace(...services));
+  const model = buildSequenceModel(index);
+  const steps = projectSteps(model, null, null, null, { internal: 'show', foldMin: 0 });
+  const tallLayout = computeSequenceLayout({
+    viewWidth: 1600,
+    viewHeight: 4000,
+    columnCount: model.participants.count,
+    rowCount: steps.count,
+    rowHeight: 28,
+  });
+
+  const plan = new SequencePlan();
+  // 1. Tall viewport build: grows columns (>16), steps (>64), activations (>64), ticks (>64)
+  buildSequencePlan(plan, {
+    steps,
+    layout: tallLayout,
+    scrollTop: 0,
+    scrollLeft: 0,
+    selection: spanSetOf(['s-0']),
+    hover: spanSetOf(['svc-2-op-0']),
+  });
+  assert.ok(plan.columnCount > 16);
+  assert.ok(plan.stepCount > 64);
+  assert.ok(plan.actCount > 64);
+  assert.ok(plan.tickCount > 64);
+  let sawNestBadge = false;
+  let sawExceptionTick = false;
+  for (let a = 0; a < plan.actCount; a++) {
+    if (plan.actBadge[a].startsWith('×')) sawNestBadge = true;
+  }
+  for (let t = 0; t < plan.tickCount; t++) {
+    if (plan.tickIsException[t] === 1) sawExceptionTick = true;
+  }
+  assert.equal(sawNestBadge, true);
+  assert.equal(sawExceptionTick, true);
+
+  // 2. Short scrolled viewport overlapping long root + nested activations -> exercises openChain + binary search merge
+  const shortLayout = computeSequenceLayout({
+    viewWidth: 1200,
+    viewHeight: 44 + 28 * 6,
+    columnCount: model.participants.count,
+    rowCount: steps.count,
+    rowHeight: 28,
+  });
+  buildSequencePlan(plan, {
+    steps,
+    layout: shortLayout,
+    scrollTop: 28 * 15,
+    scrollLeft: 0,
+    selection: EMPTY_SPAN_SET,
+    hover: null,
+    overscanRows: 1,
+  });
+  assert.ok(plan.stepCount > 0 && plan.actCount > 0);
+
+  // 3. bodyViewportHeight <= 0 fallback
+  const zeroBodyLayout = { ...shortLayout, bodyViewportHeight: 0 };
+  buildSequencePlan(plan, {
+    steps,
+    layout: zeroBodyLayout,
+    scrollTop: 28 * 4,
+    scrollLeft: 0,
+    selection: EMPTY_SPAN_SET,
+    hover: null,
+    overscanRows: 2,
+  });
+  assert.ok(plan.stepCount >= 0);
+
+  // 4. Fold selected + hovered, Elided, Context dimmed column, Gap + Backwards + Skew + Parallel flags
+  const flagIndex = buildSpanIndex(
+    trace(
+      [
+        'gw',
+        [
+          span('gw-r', undefined, 0, 10_000, { name: 'entry', kind: SpanKind.Server }),
+          span('gw-out', 'gw-r', 5, 15, { name: 'early', kind: SpanKind.Client }),
+          span('gw-f1', 'gw-r', 100, 110, { name: 'rep', kind: SpanKind.Client }),
+          span('gw-f2', 'gw-r', 120, 130, { name: 'rep', kind: SpanKind.Client }),
+          span('gw-f3', 'gw-r', 140, 150, { name: 'rep', kind: SpanKind.Client }),
+          span('gw-gap', 'gw-r', 9000, 9010, { name: 'after-gap', kind: SpanKind.Client }),
+          span('gw-skew', 'gw-r', -5, 50, { name: 'skewed', kind: SpanKind.Client }),
+        ],
+      ],
+      [
+        'worker-a',
+        [
+          span('wa-1', 'gw-f1', 102, 108, { name: 'rep-srv', kind: SpanKind.Server }),
+          span('wa-2', 'gw-f2', 122, 128, { name: 'rep-srv', kind: SpanKind.Server }),
+          span('wa-3', 'gw-f3', 142, 148, { name: 'rep-srv', kind: SpanKind.Server }),
+        ],
+      ],
+      [
+        'worker-b',
+        [
+          span('wb-gap', 'gw-gap', 9002, 9008, { name: 'after-gap-srv', kind: SpanKind.Server }),
+          span('wb-early', 'gw-out', 7, 13, { name: 'early-srv', kind: SpanKind.Server }),
+          span('wb-skew', 'gw-skew', -10, 45, { name: 'skew-srv', kind: SpanKind.Server }),
+        ],
+      ],
+    ),
+  );
+  const flagModel = buildSequenceModel(flagIndex);
+  const matched = SpanMask.of(flagIndex, ['wa-1']);
+  const flagSteps = projectSteps(flagModel, null, matched, { t0: 90, t1: 9500 }, { foldMin: 3 });
+  const flagLayout = computeSequenceLayout({
+    viewWidth: 900,
+    viewHeight: 600,
+    columnCount: flagModel.participants.count,
+    rowCount: flagSteps.count,
+  });
+  buildSequencePlan(plan, {
+    steps: flagSteps,
+    layout: flagLayout,
+    scrollTop: 0,
+    scrollLeft: 0,
+    selection: spanSetOf(['wa-1']),
+    hover: spanSetOf(['wa-2']),
+  });
+  let sawDimCol = false;
+  let sawSelFold = false;
+  let sawHovFold = false;
+  let sawGapText = false;
+  let sawElided = false;
+  for (let c = 0; c < plan.columnCount; c++) {
+    if ((plan.colState[c] & PlanStateFlag.Dimmed) !== 0) sawDimCol = true;
+  }
+  for (let i = 0; i < plan.stepCount; i++) {
+    const s = plan.stepIndex[i];
+    if (flagSteps.kind[s] === StepKind.Fold) {
+      if ((plan.stepState[i] & PlanStateFlag.Selected) !== 0) sawSelFold = true;
+      if ((plan.stepState[i] & PlanStateFlag.Hovered) !== 0) sawHovFold = true;
+    }
+    if (flagSteps.kind[s] === StepKind.Elided) sawElided = true;
+    if ((flagSteps.flags[s] & StepFlag.Gap) !== 0 && plan.gapText[i] !== '') sawGapText = true;
+  }
+  assert.equal(sawDimCol, true);
+  assert.equal(sawSelFold, true);
+  assert.equal(sawHovFold, true);
+  assert.equal(sawElided, true);
+  assert.equal(sawGapText, true);
 });

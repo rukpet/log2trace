@@ -81,16 +81,18 @@ test.describe('Element lifecycle, carriers & theming', () => {
     await expect(tabs.nth(1)).toHaveText('Flame View');
     await expect(viz.locator('[part="filter-bar"] [data-filter-field="spanName"]')).toBeVisible();
 
-    // Mutate label attribute on existing <trace-view> carrier
+    // Mutate label, option-only attribute, and type attribute on existing <trace-view> carrier
     await page.evaluate(() => {
       const view = document.querySelector('#viz trace-view[type="flame"]');
       view?.setAttribute('label', 'Renamed Flame');
+      view?.setAttribute('data-ignored', '1');
+      view?.setAttribute('type', 'stats');
     });
     await expect(tabs.nth(1)).toHaveText('Renamed Flame');
 
     // Remove second <trace-view> and <trace-filter> carriers
     await page.evaluate(() => {
-      document.querySelector('#viz trace-view[type="flame"]')?.remove();
+      document.querySelector('#viz trace-view[type="stats"]')?.remove();
       document.querySelector('#viz trace-filter')?.remove();
     });
     await expect(viz.locator('[part="tabs"]')).toBeHidden();

@@ -820,3 +820,121 @@ test('describeParticipant builds Lifeline summary for Gate, Service, and Inferre
     ],
   });
 });
+
+test('describe and span-resolution edge cases: fallback fold rows, invalid rows, gate parentId, and step patterns', () => {
+  const index = buildSpanIndex(
+    trace(
+      [
+        'gateway',
+        [
+          span('gw-parentid', undefined, 0, 100, {
+            name: 'EntryParentId',
+            kind: SpanKind.Internal,
+            parentSpanId: 'upstream-root',
+            status: { code: 2, message: 'upstream broken' },
+          }),
+          span('gw-cli', 'gw-parentid', 10, 40, { name: 'CallWorker', kind: SpanKind.Client }),
+          span('gw-async', 'gw-parentid', 45, 50, { name: 'Publish', kind: SpanKind.Producer }),
+          span('gw-self', 'gw-parentid', 55, 65, { name: 'Compute', kind: SpanKind.Internal }),
+        ],
+      ],
+      [
+        'worker',
+        [
+          span('wk-srv', 'gw-cli', 12, 38, { name: 'Work', kind: SpanKind.Server, status: { code: 1 } }),
+          span('wk-sub', 'wk-srv', 15, 35, { name: 'Consume', kind: SpanKind.Consumer }),
+        ],
+      ],
+    ),
+  );
+
+  const wkIdx = index.spans.get('wk-srv')?.idx ?? -1;
+  const cliIdx = index.spans.get('gw-cli')?.idx ?? -1;
+  const selfIdx = index.spans.get('gw-self')?.idx ?? -1;
+  const parIdx = index.spans.get('gw-parentid')?.idx ?? -1;
+  const consIdx = index.spans.get('wk-sub')?.idx ?? -1;
+
+  const via = new Int32Array(index.table.length).fill(-1);
+  via[wkIdx] = cliIdx;
+  const skew = new Uint8Array(index.table.length);
+  skew[wkIdx] = 1;
+  const orphan = new Uint8Array(index.table.length);
+  orphan[parIdx] = 1;
+  const model = makeModel(index, { via, skew, orphan });
+  const gateId = model.participants.gateId;
+  const gwId = model.participants.names.indexOf('gateway');
+  const wkId = model.participants.names.indexOf('worker');
+
+  // spansOfParticipant: out-of-range and Gate picking up Internal span with parentId
+  assert.deepEqual(spansOfParticipant(model, -1), { ids: [], primary: null, key: '' });
+  assert.deepEqual(spansOfParticipant(model, 99), { ids: [], primary: null, key: '' });
+  const gateRes = spansOfParticipant(model, gateId);
+  assert.deepEqual(gateRes, { ids: ['gw-parentid'], primary: 'gw-parentid', key: `p:${gateId}` });
+
+  const steps = makeSteps(
+    model,
+    [
+      { kind: StepKind.Fold, row: wkIdx, via: cliIdx, from: gwId, to: wkId, foldCount: 0, foldErrors: 0, foldRows: [] },
+      { kind: StepKind.Fold, row: -1, from: -1, to: 99, foldCount: 0, foldRows: [] },
+      { kind: StepKind.Elided, row: cliIdx, from: gwId, to: wkId, foldCount: 3, duration: 25 },
+      { kind: StepKind.Return, row: wkIdx, via: cliIdx, from: wkId, to: gwId, time: 38, duration: 26 },
+      { kind: StepKind.Async, row: consIdx, from: gwId, to: wkId, time: 45, duration: 10 },
+      { kind: StepKind.SelfCall, row: selfIdx, from: gwId, to: gwId, time: 55, duration: 10 },
+      {
+        kind: StepKind.Call,
+        row: parIdx,
+        from: gateId,
+        to: gwId,
+        flags: StepFlag.Orphan | StepFlag.Skew | StepFlag.Error,
+        time: 0,
+        duration: 100,
+      },
+      { kind: 99 as StepKind, row: wkIdx, from: gwId, to: wkId, time: 12, duration: 26 },
+      { kind: StepKind.Call, row: 99, from: gwId, to: wkId },
+    ],
+    [{ part: gwId, row: 99, nest: 2, hiddenCount: 3 }],
+  );
+
+  // spansOfStep Fold with empty foldRows falls back to r + via; invalid row falls back to empty
+  assert.deepEqual(spansOfStep(steps, 0), { ids: ['wk-srv', 'gw-cli'], primary: 'wk-srv', key: `fold:${wkIdx}` });
+  assert.deepEqual(spansOfStep(steps, 1), { ids: [], primary: null, key: 'fold:-1' });
+
+  // spansOfActivation + describeActivation with invalid row
+  assert.deepEqual(spansOfActivation(steps, 0), { ids: [], primary: null, key: 'act:99' });
+  assert.equal(describeActivation(steps, -1), null);
+  assert.equal(describeActivation(steps, 0), null);
+
+  // describeStep coverage across all step kinds, flags, and invalid inputs
+  assert.equal(describeStep(steps, -1), null);
+  assert.equal(describeStep(steps, 99), null);
+  assert.equal(describeStep(steps, 8), null);
+
+  const foldOk = describeStep(steps, 0);
+  assert.equal(foldOk?.status, 'ok');
+  assert.equal(foldOk?.sections[0]?.rows?.find(([k]) => k === 'Avg Duration')?.[1], '0µs');
+
+  const foldUnknown = describeStep(steps, 1);
+  assert.equal(foldUnknown?.subtitle, 'Unknown → Unknown');
+
+  const elided = describeStep(steps, 2);
+  assert.equal(elided?.title, '3 elided interactions');
+
+  const ret = describeStep(steps, 3);
+  assert.ok(ret?.subtitle?.includes('(return)'));
+  assert.ok(ret?.sections[0]?.rows?.some(([k]) => k === 'Client Span'));
+
+  const asyncInfo = describeStep(steps, 4);
+  assert.equal(asyncInfo?.sections[0]?.rows?.find(([k]) => k === 'Pattern')?.[1], 'Asynchronous Message');
+
+  const selfInfo = describeStep(steps, 5);
+  assert.equal(selfInfo?.sections[0]?.rows?.find(([k]) => k === 'Pattern')?.[1], 'Self Call');
+
+  const errOrphan = describeStep(steps, 6);
+  assert.equal(errOrphan?.status, 'error');
+  assert.ok(errOrphan?.sections[0]?.rows?.some(([k]) => k === 'Clock Skew'));
+  assert.ok(errOrphan?.sections[0]?.rows?.some(([k]) => k === 'Orphan Span'));
+  assert.ok(errOrphan?.sections[0]?.rows?.some(([k]) => k === 'Status Message'));
+
+  const defaultPattern = describeStep(steps, 7);
+  assert.equal(defaultPattern?.sections[0]?.rows?.find(([k]) => k === 'Pattern')?.[1], 'Interaction');
+});
