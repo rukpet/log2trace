@@ -2,7 +2,7 @@
  * The demo data and the transform mapping the tests share.
  *
  * Not a test itself (the runner only picks up `*.test.ts`); imported by the suites that
- * characterise the data layer on `demo/data/logs.json` and `demo/data/otel-trace.json`.
+ * characterise the data layer on `demo/data/legacy-logs.json` and `demo/data/checkout-trace.json`.
  */
 
 import { createHash } from 'node:crypto';
@@ -20,7 +20,7 @@ function rule(field: string, value: string, kind: string): SpanKindRule {
   return { match: { [field]: value }, kind };
 }
 
-/** The test-fixture mapping used for `demo/data/logs.json` (attributes plus `<span-kind-rule>` children). */
+/** The test-fixture mapping used for `demo/data/legacy-logs.json` (attributes plus `<span-kind-rule>` children). */
 export const DEMO_CONFIG: TransformConfig = {
   traceIdField: 'text.BTMID',
   spanGroupFields: ['text.Application', 'text.Action'],
@@ -44,12 +44,12 @@ export const DEMO_CONFIG: TransformConfig = {
   ],
 };
 
-/** The 432 raw log records of `demo/data/logs.json`. */
+/** The 432 raw log records of `demo/data/legacy-logs.json`. */
 export function demoLogs(): LogEntry[] {
-  return readDemoJson('data/logs.json') as LogEntry[];
+  return readDemoJson('data/legacy-logs.json') as LogEntry[];
 }
 
-/** `demo/data/logs.json` transformed with {@link DEMO_CONFIG}: 94 spans. */
+/** `demo/data/legacy-logs.json` transformed with {@link DEMO_CONFIG}: 94 spans. */
 export function demoLogsTrace(): TraceData {
   return transformLogs(demoLogs(), DEMO_CONFIG);
 }
@@ -63,9 +63,9 @@ export function demoLogsIndex(): SpanIndex {
   return logsIndex;
 }
 
-/** The index of `demo/data/otel-trace.json`: 12 spans in 6 services, built once and shared. */
+/** The index of `demo/data/checkout-trace.json`: 12 spans in 6 services, built once and shared. */
 export function demoOtelIndex(): SpanIndex {
-  otelIndex ??= buildSpanIndex(readDemoJson('data/otel-trace.json') as TraceData);
+  otelIndex ??= buildSpanIndex(readDemoJson('data/checkout-trace.json') as TraceData);
   return otelIndex;
 }
 

@@ -45,7 +45,7 @@ test('fetchFiltered prefers the callback, else asks the URL, else does nothing',
 });
 
 test('trace data is indexed as it is', () => {
-  const index = payloadToIndex(readDemoJson('data/otel-trace.json') as TraceData, {});
+  const index = payloadToIndex(readDemoJson('data/checkout-trace.json') as TraceData, {});
   assert.equal(index.size, demoOtelIndex().size);
 });
 
@@ -103,7 +103,7 @@ test('a full mapping never infers: the result is what it was, and no mapping is 
 
 test('trace data is untouched by autoMapping', () => {
   const state = new MappingState();
-  const index = payloadToIndex(readDemoJson('data/otel-trace.json') as TraceData, { autoMapping: true }, state, MAPPING_API);
+  const index = payloadToIndex(readDemoJson('data/checkout-trace.json') as TraceData, { autoMapping: true }, state, MAPPING_API);
   assert.equal(index.size, demoOtelIndex().size);
   assert.equal(state.result, null);
 });

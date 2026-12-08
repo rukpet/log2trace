@@ -19,7 +19,7 @@ export function fixture(name: string): unknown {
 }
 
 export const fintech = JSON.parse(read('demo/data/fintech-logs.json')) as LogEntry[];
-export const logsJson = JSON.parse(read('demo/data/logs.json')) as LogEntry[];
+export const logsJson = JSON.parse(read('demo/data/legacy-logs.json')) as LogEntry[];
 
 /** An advisor that records what it was given and answers with a recorded answer. */
 export function recorded(answer: unknown): Advisor & { requests: AdvisorRequest[] } {

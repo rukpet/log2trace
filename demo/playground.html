@@ -181,7 +181,7 @@
               <div id="pg-custom-msg" style="font-size:0.75rem;color:var(--g-text-muted)"></div>
             </div>
 
-            <!-- Log transform field mapping editor (shown for fintech-logs.json, logs.json & custom log arrays) -->
+            <!-- Log transform field mapping editor (shown for fintech-logs.json, legacy-logs.json & custom log arrays) -->
             <div id="pg-transform-panel" class="pg-subpanel" hidden style="padding-top:0.4rem;border-top:1px solid var(--g-border-subtle)">
               <div style="font-size:0.74rem;font-weight:700;color:var(--g-text-muted);text-transform:uppercase;letter-spacing:0.05em">Log Field Mapping</div>
               <datalist id="pg-log-fields-list"></datalist>
@@ -524,7 +524,7 @@
   const $ = (id) => document.getElementById(id);
   const viz = $('viz-playground');
 
-  /** Mapping for demo/data/logs.json (432 legacy records, fields nested under `metadata.*` and `text.*`), as the library infers it. */
+  /** Mapping for demo/data/legacy-logs.json (432 legacy records, fields nested under `metadata.*` and `text.*`), as the library infers it. */
   const LEGACY_LOG_CONFIG = {
     traceIdField: 'text.BTMID',
     spanGroupFields: ['text.Application', 'text.Action'],
@@ -539,10 +539,10 @@
   const LOG_SOURCES = {
     fintech: { url: './data/fintech-logs.json', load: loadFintechLogs, config: FINTECH_LOG_CONFIG },
     'legacy-logs': {
-      url: './data/logs.json',
+      url: './data/legacy-logs.json',
       load: async () => {
-        const res = await fetch('./data/logs.json');
-        if (!res.ok) throw new Error(`HTTP ${res.status} loading ./data/logs.json`);
+        const res = await fetch('./data/legacy-logs.json');
+        if (!res.ok) throw new Error(`HTTP ${res.status} loading ./data/legacy-logs.json`);
         return res.json();
       },
       config: LEGACY_LOG_CONFIG,
