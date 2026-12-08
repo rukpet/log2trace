@@ -5,12 +5,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTraceStore } from '../../src/core/store.ts';
-import type { FetchCallback, FilterFieldConfig, FilterSource, FilterValue } from '../../src/core/config.ts';
+import type { FetchCallback, FilterFieldConfig, FilterSource, FilterValue, LogEntry } from '../../src/core/config.ts';
 import type { TraceData } from '../../src/core/otel/trace.ts';
 import type { FilterModel } from '../../src/core/filter-model.ts';
 import type { TraceVisualizerConfig } from '../../src/element/config.ts';
 import { FilterController, type FilterBarEvents, type FilterBarLike } from '../../src/element/filter-controller.ts';
+import { createMappingLoader, type MappingLoader } from '../../src/element/mapping-loader.ts';
+import { MappingState, type MappingApi } from '../../src/element/mapping-state.ts';
 import { demoOtelIndex, readDemoJson } from '../support/demo-data.ts';
+import { MAPPING_API } from '../support/mapping-api.ts';
 
 function filter(partial: Partial<FilterFieldConfig> & Pick<FilterFieldConfig, 'field' | 'type' | 'source'>): FilterFieldConfig {
   return {
@@ -44,7 +47,10 @@ interface Rig {
   callback: FetchCallback | null;
 }
 
-function rig(config: TraceVisualizerConfig): Rig {
+/** A loader that has the mapping code at once (the element's own would import the chunk, which takes a real wait). */
+const readyLoader = (): MappingLoader => createMappingLoader(() => Promise.resolve(MAPPING_API));
+
+function rig(config: TraceVisualizerConfig, mapping?: MappingState, mappingLoader: MappingLoader = readyLoader()): Rig {
   const store = createTraceStore({ schedule: () => undefined });
   store.setData(demoOtelIndex());
   const payload = readDemoJson('otel-trace.json') as TraceData;
@@ -66,6 +72,8 @@ function rig(config: TraceVisualizerConfig): Rig {
       statusChanged: () => {
         r.statusChanges++;
       },
+      mapping,
+      mappingLoader,
     },
     (events) => {
       bar = new FakeBar(events);
@@ -146,7 +154,7 @@ test('a required external filter without a value empties the data and fetches no
   assert.equal(r.controller.model.requiredUnfilled(), true);
 });
 
-test('a failed fetch leaves no data and no spinner', async () => {
+test('a failed fetch leaves no data and no spinner, and reports the error', async () => {
   const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] });
   r.callback = async () => {
     throw new Error('boom');
@@ -156,6 +164,26 @@ test('a failed fetch leaves no data and no spinner', async () => {
   await settle();
   assert.equal(r.store.state.data.index.size, 0);
   assert.equal(r.controller.fetching, false);
+  assert.equal(r.store.state.data.phase, 'error');
+  assert.equal(r.store.state.data.error, 'boom');
+});
+
+test('a later successful fetch clears the error', async () => {
+  const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] });
+  const answer = r.callback;
+  r.callback = async () => {
+    throw new Error('boom');
+  };
+  r.controller.configure();
+  user(r, 'q', 'external', 'x');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'error');
+
+  r.callback = answer;
+  user(r, 'q', 'external', 'y');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'ready');
+  assert.equal(r.store.state.data.error, undefined);
 });
 
 test('the answer of a superseded fetch is dropped', async () => {
@@ -191,6 +219,142 @@ test('new data fills auto dropdown options and re-applies the local filter', () 
   r.store.setData(demoOtelIndex());
   r.controller.refresh();
   assert.ok(r.store.state.matched !== null, 'the filter is still applied to the new data');
+});
+
+test('logs from a fetch are mapped once with auto-mapping: later fetches reuse the mapping', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const applied: unknown[] = [];
+  const mapping = new MappingState((result) => applied.push(result));
+  const r = rig({ dataUrl: '/api', autoMapping: true, filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, mapping);
+  r.callback = async () => logs;
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  await settle();
+  assert.equal(r.store.state.data.index.size, 21);
+  assert.equal(applied.length, 1);
+  assert.equal(mapping.result, applied[0]);
+
+  user(r, 'q', 'external', 'b');
+  await settle();
+  assert.equal(r.store.state.data.index.size, 21);
+  assert.equal(applied.length, 1, 'the second fetch inferred nothing');
+});
+
+test('logs from a fetch without a mapping show the message that names auto-mapping, not "not iterable"', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] });
+  r.callback = async () => logs;
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'error');
+  assert.match(r.store.state.data.error ?? '', /auto-mapping/);
+  assert.match(r.store.state.data.error ?? '', /trace-id-field="trace\.id"/);
+});
+
+test('an answer that waits for the mapping code is dropped when another fetch started meanwhile', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const applied: unknown[] = [];
+  const mapping = new MappingState((result) => applied.push(result));
+  let release: (api: MappingApi) => void = () => undefined;
+  const loader = createMappingLoader(() => new Promise<MappingApi>((resolve) => { release = resolve; }));
+  const r = rig({ dataUrl: '/api', autoMapping: true, filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, mapping, loader);
+  r.callback = async () => logs;
+  r.controller.configure();
+  const before = r.store.state.data.index;
+
+  user(r, 'q', 'external', 'a');
+  user(r, 'q', 'external', 'b');
+  await settle();
+  assert.equal(r.store.state.data.index, before, 'nothing is shown while the mapping code loads');
+  assert.equal(r.controller.fetching, true);
+
+  release(MAPPING_API);
+  await settle();
+  assert.equal(r.store.state.data.index.size, 21, 'the newest fetch is shown');
+  assert.equal(applied.length, 1, 'the superseded one inferred nothing');
+  assert.equal(r.controller.fetching, false);
+});
+
+test('a mapping code that cannot be loaded shows an error, and a later fetch tries again', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  let attempts = 0;
+  const loader = createMappingLoader(() => (++attempts === 1 ? Promise.reject(new Error('network down')) : Promise.resolve(MAPPING_API)));
+  const r = rig({ dataUrl: '/api', autoMapping: true, filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, undefined, loader);
+  r.callback = async () => logs;
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'error');
+  assert.match(r.store.state.data.error ?? '', /Could not load the log mapping code: network down/);
+  assert.equal(r.controller.fetching, false);
+
+  user(r, 'q', 'external', 'b');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'ready');
+  assert.equal(r.store.state.data.index.size, 21);
+});
+
+test('answers that need no inference never ask for the mapping code', async () => {
+  let requested = 0;
+  const loader = createMappingLoader(() => { requested++; return Promise.resolve(MAPPING_API); });
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const mapped: TraceVisualizerConfig = { traceIdField: 'trace.id', serviceNameField: 'service.name', spanNameField: 'operation', timestampField: 'ts' };
+  const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, undefined, loader);
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a'); // trace data
+  await settle();
+  r.callback = async () => logs;
+  Object.assign(r, { config: { ...r.config, ...mapped } }); // logs with a complete mapping, auto-mapping off
+  user(r, 'q', 'external', 'b');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'ready');
+  assert.equal(requested, 0);
+});
+
+test('without auto-mapping, an unavailable mapping file falls back to the missing-attributes message', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const loader = createMappingLoader(() => Promise.reject(new Error('network down')));
+  const r = rig({ dataUrl: '/api', traceIdField: 'trace.id', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, undefined, loader);
+  r.callback = async () => logs;
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'error');
+  assert.match(r.store.state.data.error ?? '', /Add the auto-mapping attribute, or set service-name-field, span-name-field, timestamp-field\./);
+  assert.doesNotMatch(r.store.state.data.error ?? '', /Could not load/);
+});
+
+test('a fetch reads the current config after awaiting the response', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  let requested = 0;
+  const loader = createMappingLoader(() => { requested++; return Promise.resolve(MAPPING_API); });
+  let release: (data: LogEntry[]) => void = () => undefined;
+  const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, undefined, loader);
+  r.callback = () => new Promise((resolve) => { release = resolve; });
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  // The page sets a complete mapping while the fetch is still in flight.
+  Object.assign(r, {
+    config: {
+      ...r.config,
+      traceIdField: 'trace.id',
+      serviceNameField: 'service.name',
+      spanNameField: 'operation',
+      timestampField: 'ts',
+    },
+  });
+  release(logs);
+  await settle();
+  assert.equal(r.store.state.data.phase, 'ready');
+  assert.equal(r.store.state.data.index.size > 0, true);
+  assert.equal(requested, 0, 'the complete mapping that arrived mid-fetch skipped the mapping code');
 });
 
 test('dispose stops the bar', () => {

@@ -169,6 +169,7 @@ export const SAMPLE_LOGS: LogEntry[] = [
     timestamp: '2026-01-15T10:00:00.000Z',
     layer: 'api',
     status: 'OK',
+    errorCode: 0,
   },
   {
     traceId: 'log-trace-1',
@@ -178,6 +179,7 @@ export const SAMPLE_LOGS: LogEntry[] = [
     timestamp: '2026-01-15T10:00:00.025Z',
     layer: 'client',
     status: 'OK',
+    errorCode: 0,
   },
   {
     traceId: 'log-trace-1',
@@ -187,6 +189,7 @@ export const SAMPLE_LOGS: LogEntry[] = [
     timestamp: '2026-01-15T10:00:00.095Z',
     layer: 'client',
     status: 'ERROR',
+    errorCode: 1,
   },
   {
     traceId: 'log-trace-1',
@@ -195,6 +198,7 @@ export const SAMPLE_LOGS: LogEntry[] = [
     timestamp: '2026-01-15T10:00:00.120Z',
     layer: 'api',
     status: 'OK',
+    errorCode: 0,
   },
 ];
 
@@ -204,7 +208,7 @@ export const SAMPLE_LOG_CONFIG: TransformConfig = {
   spanNameField: 'action',
   serviceNameField: 'service',
   timestampField: 'timestamp',
-  statusCodeField: 'status',
+  statusCodeField: 'errorCode',
   parentSpanLookupFields: ['parentService'],
   spanKindRules: [
     { match: { layer: 'api' }, kind: 'Server' },

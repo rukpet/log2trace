@@ -247,8 +247,10 @@ test('arrow keys move the selection one row, starting at the first', () => {
   assert.deepEqual(select(run(s, key('ArrowUp'))), [0]);
   assert.deepEqual(select(run(s, key('ArrowDown'), undefined, { selectedRow: 1 })), [2]);
   assert.deepEqual(select(run(s, key('ArrowUp'), undefined, { selectedRow: 1 })), [0]);
-  assert.deepEqual(select(run(s, key('ArrowDown'), undefined, { selectedRow: 3 })), [3], 'stops at the last');
-  assert.deepEqual(select(run(s, key('ArrowUp'), undefined, { selectedRow: 0 })), [0], 'and at the first');
+  // at an edge the row stays, and selecting it again would read as choosing it again
+  assert.deepEqual(select(run(s, key('ArrowDown'), undefined, { selectedRow: 3 })), [], 'stops at the last, without a select');
+  assert.deepEqual(select(run(s, key('ArrowUp'), undefined, { selectedRow: 0 })), [], 'and at the first');
+  assert.equal(run(s, key('ArrowDown'), undefined, { selectedRow: 3 }).handled, true, 'the key is still handled');
   assert.equal(run(s, key('ArrowDown')).handled, true);
 });
 

@@ -4,13 +4,15 @@
  * Everything that works on trace data without drawing it: turning log records
  * into OTel spans, indexing spans, filtering, the shared view state (store and
  * selectors) and the text a UI shows about a span. Nothing here touches the DOM
- * or any browser global, so it loads in Node, in a Worker and in a test.
+ * or any browser global, so it loads in Node, in a Worker and in a test. Working out
+ * the mapping of logs to spans from the records themselves is the separate
+ * `log2trace-ui/mapping` entry, so it is not in this bundle.
  *
  * ```ts
  * import { transformLogs, buildSpanIndex, matchSpans } from 'log2trace-ui/core';
  * ```
  *
- * The package root re-exports all of this next to the `<trace-visualizer>` element.
+ * The package root re-exports all of this, and the types of the mapping entry, next to the `<trace-visualizer>` element.
  *
  * @module log2trace-ui/core
  */

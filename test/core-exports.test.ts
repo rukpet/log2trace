@@ -6,7 +6,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
 import * as core from '../src/core/index.ts';
+import * as mapping from '../src/core/mapping/index.ts';
 
 const EXPECTED_EXPORTS = [
   'API_ORIGIN',
@@ -39,8 +42,40 @@ const EXPECTED_EXPORTS = [
   'transformLogs',
 ];
 
+/** The names of `log2trace-ui/mapping`, which `log2trace-ui/core` must not carry. */
+const EXPECTED_MAPPING_EXPORTS = [
+  'MAPPING_ROLES',
+  'assessMapping',
+  'chromeAdvisor',
+  'describeMapping',
+  'inferTransformConfig',
+  'inferWithAdvisor',
+  'mappingToAttributes',
+  'profileLogs',
+  'urlAdvisor',
+];
+
 test('core exports exactly the documented names', () => {
   assert.deepEqual(Object.keys(core).sort(), EXPECTED_EXPORTS);
+});
+
+test('mapping exports exactly the documented names', () => {
+  assert.deepEqual(Object.keys(mapping).sort(), EXPECTED_MAPPING_EXPORTS);
+});
+
+test('the core bundle does not contain the mapping code', async () => {
+  const result = await esbuild.build({
+    entryPoints: [fileURLToPath(new URL('../src/core/index.ts', import.meta.url))],
+    bundle: true,
+    write: false,
+    metafile: true,
+    format: 'esm',
+    platform: 'neutral',
+    logLevel: 'silent',
+  });
+  const inputs = Object.keys(result.metafile.inputs);
+  assert.ok(inputs.some((path) => /core[\\/]transform\.ts$/.test(path)), 'the core bundle has the transform');
+  assert.deepEqual(inputs.filter((path) => /core[\\/]mapping[\\/]/.test(path)), []);
 });
 
 test('package.json declares zero runtime dependencies', () => {

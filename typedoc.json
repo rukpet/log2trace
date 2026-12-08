@@ -1,5 +1,5 @@
 {
-  "entryPoints": ["src/log2trace.ts", "src/core/index.ts"],
+  "entryPoints": ["src/log2trace.ts", "src/core/index.ts", "src/core/mapping/index.ts"],
   "out": "docs",
   "name": "log2trace-ui",
   "includeVersion": true,

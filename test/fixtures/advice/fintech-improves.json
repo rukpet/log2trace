@@ -1,0 +1,20 @@
+{
+  "traceIdField": "trace.id",
+  "serviceNameField": "service.name",
+  "spanNameField": "operation",
+  "timestampField": "ts",
+  "spanGroupFields": ["service.name", "operation"],
+  "parentSpanLookupFields": ["caller"],
+  "statusCodeField": "code",
+  "spanKindRules": [],
+  "reasons": {
+    "traceIdField": "One id per payment flow.",
+    "serviceNameField": "The microservice that wrote the record.",
+    "spanNameField": "operation is the endpoint or job; component only says which protocol the service used.",
+    "timestampField": "ISO 8601 with millisecond resolution.",
+    "spanGroupFields": "One span per service and operation.",
+    "parentSpanLookupFields": "caller is the service that made the call.",
+    "statusCodeField": "code is zero unless the call failed.",
+    "spanKindRules": "Not needed."
+  }
+}

@@ -54,6 +54,8 @@ jobs:
           cp dist/log2trace.min.js.map _site/dist/log2trace.min.js.map
           cp dist/log2trace.js _site/dist/log2trace.js
           cp dist/log2trace.js.map _site/dist/log2trace.js.map
+          cp dist/log2trace-mapping.min.js dist/log2trace-mapping.min.js.map _site/dist/
+          cp dist/log2trace-mapping.js dist/log2trace-mapping.js.map _site/dist/
           cp -r docs _site/api
 
       - name: Upload Pages artifact

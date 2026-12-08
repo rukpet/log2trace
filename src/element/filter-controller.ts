@@ -13,10 +13,11 @@
 
 import type { FetchCallback, FilterSource, FilterValue } from '../core/config.ts';
 import { FilterModel } from '../core/filter-model.ts';
-import { buildSpanIndex } from '../core/span-index.ts';
 import type { TraceStore } from '../core/store.ts';
 import type { TraceVisualizerConfig } from './config.ts';
-import { fetchFiltered, payloadToIndex, type FetchLike } from './data-source.ts';
+import { emptyIndex, fetchFiltered, indexPayload, type FetchLike } from './data-source.ts';
+import { MappingCodeError, mappingLoader, type MappingLoader } from './mapping-loader.ts';
+import { MappingState, missingMappingFallback } from './mapping-state.ts';
 
 /** What the controller needs of the filter bar. */
 export interface FilterBarLike {
@@ -40,12 +41,13 @@ export interface FilterHost {
   dispatch(type: string, detail: unknown): void;
   /** The state the status message depends on (fetching, required fields) changed. */
   statusChanged(): void;
+  /** A fetch through the filters starts: what it shows replaces what was loaded before. */
+  fetchStarted?(): void;
   readonly fetchImpl?: FetchLike;
-}
-
-/** The index of nothing, shown while required filters are unfilled and after a failed fetch. */
-function emptyIndex(): ReturnType<typeof buildSpanIndex> {
-  return buildSpanIndex({ resourceSpans: [] });
+  /** The applied mapping, so that a fetch reuses what inference chose for the first load. */
+  readonly mapping?: MappingState;
+  /** Where the mapping code comes from when an answer needs inference; the element's own loader by default. */
+  readonly mappingLoader?: MappingLoader;
 }
 
 /** The controller of one element's filters. */
@@ -120,8 +122,11 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
   /** Ask the data source for the data the external filters describe. */
   async fetch(): Promise<void> {
     const token = ++this.fetchToken;
+    this.host.fetchStarted?.();
     if (this.model.requiredUnfilled()) {
       this.host.store.setData(emptyIndex());
+      // Nothing on screen comes from the inferred mapping now; this also drops a model answer still on its way.
+      this.host.mapping?.clear();
       this.host.statusChanged();
       return;
     }
@@ -136,9 +141,24 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
         callback: this.host.fetchCallback(),
         fetchImpl: this.host.fetchImpl,
       });
-      if (payload !== null && token === this.fetchToken) this.host.store.setData(payloadToIndex(payload, config));
-    } catch {
-      if (token === this.fetchToken) this.host.store.setData(emptyIndex());
+      if (payload !== null && token === this.fetchToken) {
+        // logs that need inference wait for the mapping code, and are dropped if another fetch started meanwhile
+        const index = await indexPayload(payload, () => this.host.config(), this.host.mapping ?? new MappingState(), this.host.mappingLoader ?? mappingLoader, () => token === this.fetchToken);
+        if (index !== null) this.host.store.setData(index);
+      }
+    } catch (error) {
+      if (token === this.fetchToken) {
+        // Same as a failed `data-url` load: the status message shows the error, not "No trace data loaded".
+        this.host.store.setData(emptyIndex());
+        this.host.mapping?.clear();
+        // Without `auto-mapping` the mapping code only adds suggested fields to the message: when it could
+        // not be loaded, the message lists the attributes to set, as for `data-url` and `logData`.
+        const current = this.host.config();
+        const message = error instanceof MappingCodeError && current.autoMapping !== true
+          ? missingMappingFallback(current)
+          : error instanceof Error ? error.message : 'Failed to load trace data';
+        this.host.store.setPhase('error', message);
+      }
     } finally {
       if (token === this.fetchToken) {
         this.isFetching = false;

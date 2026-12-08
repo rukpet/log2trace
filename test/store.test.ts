@@ -287,6 +287,33 @@ test('setters that change nothing do not notify', () => {
   assert.deepEqual(changes, []);
 });
 
+test('selecting what is selected already changes nothing but tells the onReselect listeners, at once', () => {
+  const { store, scheduler, changes } = loadedStore();
+  const heard: string[] = [];
+  const stop = store.onReselect((origin) => heard.push(String(origin)));
+  store.setSelection([ORDER], { origin: 'waterfall-1' });
+  scheduler.run();
+  changes.length = 0;
+  assert.deepEqual(heard, [], 'a new selection is a change, not a reselect');
+
+  store.setSelection([ORDER], { origin: 'waterfall-1' });
+  store.setSelection([ORDER, 'no-such-span']); // the same span, from the API
+  assert.deepEqual(heard, ['waterfall-1', API_ORIGIN], 'heard before any flush');
+  scheduler.run();
+  assert.deepEqual(changes, [], 'subscribers see no change');
+
+  store.setSelection([ORDER, SHIPPING], { primary: ORDER });
+  assert.equal(heard.length, 2, 'another selection is a change');
+  store.setSelection([]);
+  store.setSelection([]);
+  assert.equal(heard.length, 2, 'an empty selection is not a span chosen again');
+
+  stop();
+  store.setSelection([SHIPPING]);
+  store.setSelection([SHIPPING]);
+  assert.equal(heard.length, 2, 'unsubscribed');
+});
+
 test('selection keeps the spans that exist, picks a primary and remembers who chose it', () => {
   const { store, scheduler, changes } = loadedStore();
 

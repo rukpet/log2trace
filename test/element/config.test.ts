@@ -114,6 +114,13 @@ test('kind colour overrides take numbers and names and skip the rest', () => {
   assert.deepEqual(kindColorOverrides(undefined), []);
 });
 
+test('auto-mapping is a boolean attribute: present is on, "false" is off, absent leaves it unset', () => {
+  assert.equal(readConfig(new FakeSource('trace-visualizer', { 'auto-mapping': '' })).autoMapping, true);
+  assert.equal(readConfig(new FakeSource('trace-visualizer', { 'auto-mapping': 'false' })).autoMapping, false);
+  assert.equal(readConfig(new FakeSource('trace-visualizer')).autoMapping, undefined);
+  assert.equal(mergeConfig({ autoMapping: false }, { autoMapping: true }).autoMapping, true);
+});
+
 test('<trace-view> children are read in document order, trimmed, and invalid ones skipped', () => {
   const host = new FakeSource('trace-visualizer')
     .child('trace-filter', { field: 'spanName', label: 'Name', type: 'text', source: 'local' })
