@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
 /**
@@ -34,7 +34,7 @@ import ts from 'typescript';
 const REPO_ROOT = process.cwd();
 const SRC_DIR = path.join(REPO_ROOT, 'src');
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
-const PRELOAD_PATH = path.resolve(REPO_ROOT, 'build', 'playwright-coverage-preload.cjs');
+const PRELOAD_PATH = path.resolve(REPO_ROOT, 'build', 'playwright-coverage-preload.js');
 
 const VLQ_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const VLQ_LOOKUP = new Int8Array(128).fill(-1);
@@ -458,7 +458,7 @@ function main() {
     if (opts.runE2E) {
       fs.mkdirSync(e2eDir, { recursive: true });
       console.log('Running Playwright E2E tests with Chromium JS coverage...');
-      const preloadArg = `--require=${PRELOAD_PATH}`;
+      const preloadArg = `--import=${pathToFileURL(PRELOAD_PATH).href}`;
       const existingNodeOpts = process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : '';
       const pwCli = path.join(REPO_ROOT, 'node_modules', '@playwright', 'test', 'cli.js');
       const e2eRes = spawnSync(process.execPath, [pwCli, 'test'], {
