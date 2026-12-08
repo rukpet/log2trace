@@ -18,7 +18,7 @@ import { DEMO_CONFIG } from './demo-data.ts';
 // Demo JS is loaded by computed URL so the test type-check (which checks JS
 // it can see through static imports) does not pull the demo files in.
 async function loadDemo<T>(name: string): Promise<T> {
-  return await import(new URL(`../../demo/${name}`, import.meta.url).href) as T;
+  return await import(new URL(`../../demo/site/${name}`, import.meta.url).href) as T;
 }
 export const { FINTECH_LOG_CONFIG } = await loadDemo<{ FINTECH_LOG_CONFIG: TransformConfig }>('guide.js');
 export const { FLAT_TRANSFORM_CONFIG, generateFlatLogs } = await loadDemo<{
@@ -219,20 +219,20 @@ function readJson(relative: string): unknown {
   return JSON.parse(readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8'));
 }
 
-/** `demo/data/fintech-logs.json`: 61 records, 3 traces, 21 spans. */
+/** `demo/site/data/fintech-logs.json`: 61 records, 3 traces, 21 spans. */
 export function fintechDataset(): Dataset {
   return {
     name: 'fintech',
-    logs: readJson('demo/data/fintech-logs.json') as LogEntry[],
+    logs: readJson('demo/site/data/fintech-logs.json') as LogEntry[],
     config: plainConfig(FINTECH_LOG_CONFIG as TransformConfig),
   };
 }
 
-/** `demo/data/legacy-logs.json`: 432 records, a single trace (`text.BTMID` has one value), 94 spans. */
+/** `demo/site/data/legacy-logs.json`: 432 records, a single trace (`text.BTMID` has one value), 94 spans. */
 export function logsJsonDataset(): Dataset {
   return {
     name: 'logs.json',
-    logs: readJson('demo/data/legacy-logs.json') as LogEntry[],
+    logs: readJson('demo/site/data/legacy-logs.json') as LogEntry[],
     config: plainConfig(DEMO_CONFIG),
   };
 }

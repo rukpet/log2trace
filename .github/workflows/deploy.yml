@@ -42,14 +42,14 @@ jobs:
           BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
           mkdir -p _site/dist
           for page in index.html views.html filtering.html api.html playground.html; do
-            sed "s/__BUILD_DATE__/$BUILD_DATE/g" "demo/$page" > "_site/$page"
+            sed "s/__BUILD_DATE__/$BUILD_DATE/g" "demo/site/$page" > "_site/$page"
           done
           cp _site/index.html _site/guide.html
-          cp demo/guide.css _site/guide.css
-          cp demo/guide.js _site/guide.js
-          cp demo/perf-gen.js _site/perf-gen.js
-          cp -r demo/data _site/data
-          cp demo/favicon.svg _site/favicon.svg
+          cp demo/site/guide.css _site/guide.css
+          cp demo/site/guide.js _site/guide.js
+          cp demo/site/perf-gen.js _site/perf-gen.js
+          cp -r demo/site/data _site/data
+          cp demo/site/favicon.svg _site/favicon.svg
           cp dist/log2trace.min.js _site/dist/log2trace.min.js
           cp dist/log2trace.min.js.map _site/dist/log2trace.min.js.map
           cp dist/log2trace.js _site/dist/log2trace.js

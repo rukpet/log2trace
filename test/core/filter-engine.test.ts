@@ -15,10 +15,10 @@ import {
   compileFilters,
   filterSpanIds,
   matchSpans,
-} from '../src/core/filter.ts';
-import type { Filter, FilterFieldType, FilterTarget, FilterValue } from '../src/core/config.ts';
-import type { SpanIndex } from '../src/core/span-index.ts';
-import { demoLogsIndex, demoOtelIndex, sha256 } from './support/demo-data.ts';
+} from '../../src/core/filter.ts';
+import type { Filter, FilterFieldType, FilterTarget, FilterValue } from '../../src/core/config.ts';
+import type { SpanIndex } from '../../src/core/span-index.ts';
+import { demoLogsIndex, demoOtelIndex, sha256 } from '../support/demo-data.ts';
 
 function filter(
   field: string,

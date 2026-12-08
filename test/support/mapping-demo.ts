@@ -17,7 +17,7 @@ export function generateFlatLogs(count: number, seed?: number): LogEntry[] {
 }
 
 export function fintechLogs(): LogEntry[] {
-  return JSON.parse(readFileSync(new URL('../../demo/data/fintech-logs.json', import.meta.url), 'utf8')) as LogEntry[];
+  return JSON.parse(readFileSync(new URL('../../demo/site/data/fintech-logs.json', import.meta.url), 'utf8')) as LogEntry[];
 }
 
 /** The seven roles of a hand-written config, without span kind rules and the like. */

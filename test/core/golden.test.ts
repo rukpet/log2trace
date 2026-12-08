@@ -9,8 +9,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import type { SpanIndex } from '../src/core/span-index.ts';
-import { demoLogs, demoLogsIndex, demoLogsTrace, demoOtelIndex } from './support/demo-data.ts';
+import type { SpanIndex } from '../../src/core/span-index.ts';
+import { demoLogs, demoLogsIndex, demoLogsTrace, demoOtelIndex } from '../support/demo-data.ts';
 
 function maxDepth(index: SpanIndex): number {
   let depth = 0;

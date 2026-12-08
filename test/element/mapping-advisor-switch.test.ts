@@ -13,7 +13,7 @@ import { mappingSource, MappingState, type MappingChange } from '../../src/eleme
 import type { TraceVisualizerConfig } from '../../src/element/config.ts';
 import { MAPPING_API } from '../support/mapping-api.ts';
 
-const fintech = JSON.parse(readFileSync(new URL('../../demo/data/fintech-logs.json', import.meta.url), 'utf8')) as LogEntry[];
+const fintech = JSON.parse(readFileSync(new URL('../../demo/site/data/fintech-logs.json', import.meta.url), 'utf8')) as LogEntry[];
 const confirm = JSON.parse(readFileSync(new URL('../fixtures/advice/fintech-confirm.json', import.meta.url), 'utf8')) as unknown;
 const noRules = JSON.parse(readFileSync(new URL('../fixtures/advice/fintech-improves.json', import.meta.url), 'utf8')) as unknown;
 

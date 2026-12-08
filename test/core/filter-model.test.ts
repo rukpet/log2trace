@@ -4,10 +4,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { FilterFieldConfig } from '../src/core/config.ts';
-import { buildSpanIndex } from '../src/core/span-index.ts';
-import { FilterModel, defaultFilterValue } from '../src/core/filter-model.ts';
-import { demoOtelIndex } from './support/demo-data.ts';
+import type { FilterFieldConfig } from '../../src/core/config.ts';
+import { buildSpanIndex } from '../../src/core/span-index.ts';
+import { FilterModel, defaultFilterValue } from '../../src/core/filter-model.ts';
+import { demoOtelIndex } from '../support/demo-data.ts';
 
 function config(partial: Partial<FilterFieldConfig> & Pick<FilterFieldConfig, 'field' | 'type' | 'source'>): FilterFieldConfig {
   return {

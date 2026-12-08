@@ -196,8 +196,8 @@ async function createHarnessServer(): Promise<{ url: string; close: () => Promis
 
       // plain logs without a mapping: the fintech demo (21 spans) and the big one (94 spans)
       const demoLogFiles: Readonly<Record<string, string>> = {
-        '/fixtures/fintech-logs.json': path.join('demo', 'data', 'fintech-logs.json'),
-        '/fixtures/demo-logs.json': path.join('demo', 'data', 'legacy-logs.json'),
+        '/fixtures/fintech-logs.json': path.join('demo', 'site', 'data', 'fintech-logs.json'),
+        '/fixtures/demo-logs.json': path.join('demo', 'site', 'data', 'legacy-logs.json'),
       };
       if (pathname in demoLogFiles) {
         res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });

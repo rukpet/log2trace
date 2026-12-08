@@ -4,10 +4,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSpanIndex, type SpanIndex } from '../src/core/span-index.ts';
-import { SpanKind, type Span, type TraceData } from '../src/core/otel/trace.ts';
-import { demoLogsIndex, demoOtelIndex, sha256 } from './support/demo-data.ts';
-import { BASE_NS, event, random, span, trace } from './support/trace-builder.ts';
+import { buildSpanIndex, type SpanIndex } from '../../src/core/span-index.ts';
+import { SpanKind, type Span, type TraceData } from '../../src/core/otel/trace.ts';
+import { demoLogsIndex, demoOtelIndex, sha256 } from '../support/demo-data.ts';
+import { BASE_NS, event, random, span, trace } from '../support/trace-builder.ts';
 
 /** Checks everything the table promises, for any index. */
 function assertTableInvariants(index: SpanIndex): void {

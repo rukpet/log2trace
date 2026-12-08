@@ -43,7 +43,7 @@
     "test:e2e": "run-s build:bundle test:e2e:run",
     "test:e2e:run": "playwright test",
     "demo:kill": "kill-port 3000",
-    "demo:server": "node demo/server.js",
+    "demo:server": "node demo/scripts/server.js",
     "demo": "run-s demo:kill build demo:server",
     "dev": "run-p watch:* demo:server",
     "watch:tsc": "tsc --watch",

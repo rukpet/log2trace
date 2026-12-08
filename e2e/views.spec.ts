@@ -4,7 +4,7 @@ import { SAMPLE_TRACE } from './support/fixtures.ts';
 
 /** The guide's worker-pool dataset: 138 spans, an 8-slot `image-worker` pool, ghost peers `s3.eu-west-1.amazonaws.com` and `postgresql:jobs`. */
 const WORKER_POOL_TRACE: unknown = JSON.parse(
-  fs.readFileSync(new URL('../demo/data/worker-pool-trace.json', import.meta.url), 'utf8'),
+  fs.readFileSync(new URL('../demo/site/data/worker-pool-trace.json', import.meta.url), 'utf8'),
 );
 
 /** Id of the earliest `process image` span, the first bar of the top level of `image-worker`. */
