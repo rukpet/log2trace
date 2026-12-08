@@ -10,7 +10,8 @@ import {
   normalizeSortColumn,
   projectStatsRows,
 } from '../../../src/views/stats/model/projection.ts';
-import { span, trace } from '../../support/trace-builder.ts';
+import type { SortColumn } from '../../../src/views/stats/settings.ts';
+import { event, span, trace } from '../../support/trace-builder.ts';
 
 function buildIndex() {
   return buildSpanIndex(
@@ -79,4 +80,65 @@ test('projects flat spans mode and normalizes incompatible sort columns across m
     [0, 1, 2, 3].map((i) => index.table.ids[proj.rowIndex[i]]),
     ['root', 'q2', 'c1', 'q1'],
   );
+});
+
+test('sorts across all grouped and flat columns in both directions', () => {
+  const index = buildSpanIndex(
+    trace(
+      [
+        'alpha',
+        [
+          span('a1', undefined, 0, 100, {
+            name: 'OP',
+            kind: SpanKind.Server,
+            events: [event('e1', 10), event('e2', 20)],
+          }),
+        ],
+      ],
+      [
+        'beta',
+        [
+          span('b1', 'a1', 10, 40, { name: 'OP', kind: SpanKind.Client, status: { code: 2 } }),
+          span('b2', 'a1', 50, 60, { name: 'Z_WORK', kind: SpanKind.Internal }),
+        ],
+      ],
+    ),
+  );
+  const timings = computeSpanTimings(index, null);
+  const grouped = buildStatsAggregation(index, timings, null, 'service-operation', true);
+
+  const groupedCols: SortColumn[] = ['name', 'count', 'errors', 'self', 'total', 'min', 'avg', 'p50', 'p95', 'max'];
+  for (const col of groupedCols) {
+    const asc = projectStatsRows(grouped, col, 'asc', new Set());
+    const desc = projectStatsRows(grouped, col, 'desc', new Set());
+    assert.equal(asc.rowCount, 3);
+    assert.equal(desc.rowCount, 3);
+  }
+
+  // Name sort breaks equal primary label ('OP') via secondary ('alpha' < 'beta')
+  const byNameAsc = projectStatsRows(grouped, 'name', 'asc', new Set());
+  assert.deepEqual(
+    [0, 1, 2].map((i) => `${grouped.label[byNameAsc.rowIndex[i]]}:${grouped.secondary[byNameAsc.rowIndex[i]]}`),
+    ['OP:alpha', 'OP:beta', 'Z_WORK:beta'],
+  );
+
+  // Unknown sort column in grouped & flat modes falls back cleanly
+  assert.equal(projectStatsRows(grouped, 'bogus' as SortColumn, 'desc', new Set()).rowCount, 3);
+
+  const flat = buildStatsAggregation(index, timings, null, 'none', true);
+  const flatCols: SortColumn[] = ['name', 'start', 'errors', 'self', 'total', 'kind', 'events'];
+  for (const col of flatCols) {
+    const asc = projectStatsRows(flat, col, 'asc', new Set());
+    const desc = projectStatsRows(flat, col, 'desc', new Set());
+    assert.equal(asc.rowCount, 3);
+    assert.equal(desc.rowCount, 3);
+  }
+  // Equal names ('OP') break tie by service ('alpha' < 'beta')
+  const flatName = projectStatsRows(flat, 'name', 'asc', new Set());
+  assert.deepEqual(
+    [0, 1, 2].map((i) => index.table.ids[flatName.rowIndex[i]]),
+    ['a1', 'b1', 'b2'],
+  );
+  // Flat mode fallback for invalid column
+  assert.equal(projectStatsRows(flat, 'bogus' as SortColumn, 'desc', new Set()).rowCount, 3);
 });

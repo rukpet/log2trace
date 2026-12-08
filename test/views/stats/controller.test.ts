@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SpanKind, SpanMask, buildSpanIndex, createTraceStore } from '../../../src/core/index.ts';
+import { Slice, SpanKind, SpanMask, buildSpanIndex, createTraceStore } from '../../../src/core/index.ts';
 import { StatsController, StatsDirty } from '../../../src/views/stats/controller.ts';
 import { DisplayRowKind } from '../../../src/views/stats/model/projection.ts';
 import { span, trace } from '../../support/trace-builder.ts';
@@ -152,4 +152,85 @@ test('toggleSort resets scrollTop to 0 and applySettings overrides interactive s
   });
   assert.equal(controller.viewState.groupBy, 'service-operation');
   assert.equal(controller.viewState.sort, 'self');
+});
+
+test('toggleExpandAll, external store updates, hover, clamping, and full keyboard nav', () => {
+  const { index, store, controller } = setup();
+
+  // No-op viewport/scroll calls return None
+  assert.equal(controller.setViewport(800, 300), StatsDirty.None);
+  assert.equal(controller.setScroll(0, 0), StatsDirty.None);
+  assert.equal(controller.setGroupBy('service-operation'), StatsDirty.None);
+
+  // toggleExpandAll expands and collapses all groups
+  assert.equal(controller.allGroupsExpanded(), false);
+  controller.toggleExpandAll();
+  assert.equal(controller.allGroupsExpanded(), true);
+  assert.equal(controller.ensureProjection().rowCount, 5);
+  controller.toggleExpandAll();
+  assert.equal(controller.allGroupsExpanded(), false);
+
+  // Hover group row, span row, clear hover, and describeDisplayRow
+  assert.ok(controller.describeDisplayRow(0)?.title.includes('SELECT'));
+  assert.equal(controller.describeDisplayRow(-1), null);
+  controller.hoverDisplayRow(0);
+  assert.equal(store.state.hover?.key, controller.ensureProjection().aggregation.groupKeys[controller.ensureProjection().rowIndex[0]]);
+  controller.toggleGroupExpanded(controller.ensureProjection().rowIndex[0]);
+  controller.hoverDisplayRow(1);
+  assert.ok(controller.describeDisplayRow(1) !== null);
+  controller.hoverDisplayRow(-1);
+  assert.equal(store.state.hover, null);
+
+  // Focus & hover clamp when filter shrinks projection
+  controller.selectDisplayRow(3);
+  controller.hoverDisplayRow(3);
+  store.setMatched(SpanMask.of(index, ['q2']));
+  store.flushSync();
+  controller.handleStoreChange({ mask: 16, origin: 'shell', prev: store.state });
+  const shrunk = controller.ensureProjection();
+  assert.equal(shrunk.rowCount, 2);
+  assert.equal(controller.viewState.focusRow, 1);
+  assert.equal(controller.viewState.hoveredRow, -1);
+
+  // External selection, hover, theme, and new data generation
+  store.setMatched(null);
+  store.flushSync();
+  controller.handleStoreChange({ mask: Slice.Filter, origin: 'shell', prev: store.state });
+  store.setSelection(['root'], { origin: 'other', primary: 'root' });
+  store.flushSync();
+  const selDirty = controller.handleStoreChange({ mask: Slice.Selection, origin: 'other', prev: store.state });
+  assert.notEqual(selDirty & StatsDirty.Selection, 0);
+  assert.equal(controller.handleStoreChange({ mask: Slice.Hover, origin: 'other', prev: store.state }), StatsDirty.Hover | StatsDirty.Rows);
+  assert.equal(controller.handleStoreChange({ mask: Slice.Theme, origin: 'other', prev: store.state }), StatsDirty.Theme);
+
+  // applySettings changing matchesOnly and rowHeight
+  const settingsDirty = controller.applySettings({
+    groupBy: 'service-operation',
+    sort: 'self',
+    sortDir: 'desc',
+    matchesOnly: false,
+    rowHeight: 34,
+  });
+  assert.notEqual(settingsDirty & StatsDirty.Data, 0);
+  assert.equal(controller.viewState.rowHeight, 34);
+
+  // Flat none mode: summaryReadout, toggleExpandAll no-op, and keyboard Page/Home/End/Up/Down/unknown
+  controller.setGroupBy('none');
+  assert.equal(controller.summaryReadout(), '3 spans');
+  assert.equal(controller.toggleExpandAll(), StatsDirty.None);
+  assert.equal(controller.handleNavigationKey('ArrowUp').handled, true);
+  assert.equal(controller.handleNavigationKey('End').handled, true);
+  assert.equal(controller.viewState.focusRow, 2);
+  assert.equal(controller.handleNavigationKey('PageUp').handled, true);
+  assert.equal(controller.handleNavigationKey('PageDown').handled, true);
+  assert.equal(controller.handleNavigationKey('Home').handled, true);
+  assert.equal(controller.viewState.focusRow, 0);
+  assert.equal(controller.handleNavigationKey('Unknown').handled, false);
+
+  // New data generation resets expandedGroups and scroll
+  store.setData(buildSpanIndex(trace(['empty', []])));
+  store.flushSync();
+  controller.handleStoreChange({ mask: 1, origin: 'shell', prev: store.state });
+  assert.equal(controller.allGroupsExpanded(), false);
+  assert.equal(controller.handleNavigationKey('ArrowDown').handled, false);
 });

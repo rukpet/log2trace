@@ -189,5 +189,65 @@ test.describe('Interactive filter bar', () => {
 
     await fromInput.fill(localIso);
     await expect(live).toHaveText('1 of 5 spans match');
+
+    // Change the "to" bound as well
+    await toInput.fill(localIso);
+    await expect(live).toHaveText('0 of 5 spans match');
+  });
+
+  test('multiselect Escape closes panel and restores focus, rebuild keeps text focus, and focus shortcut falls back to non-text controls', async ({ page, harness }) => {
+    await harness.openBlank();
+    const viz = await harness.mount({
+      attrs: { height: '520' },
+      children: [
+        {
+          tag: 'trace-filter',
+          attrs: { field: 'spanName', label: 'Operation', type: 'text', source: 'local', debounce: '10' },
+        },
+        {
+          tag: 'trace-filter',
+          attrs: { field: 'serviceName', label: 'Services', type: 'multiselect', source: 'local', 'options-source': 'auto' },
+        },
+      ],
+      traceData: SAMPLE_TRACE,
+    });
+
+    const wrapper = viz.locator('[data-filter-field="serviceName"][data-filter-type="multiselect"]');
+    const trigger = wrapper.locator('button[aria-haspopup="listbox"]');
+    const panel = wrapper.locator('[role="listbox"]');
+
+    await trigger.click();
+    await expect(panel).toHaveAttribute('data-open', 'true');
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveAttribute('data-open', 'false');
+    await expect(trigger).toBeFocused();
+
+    // Focusing text input while a live filter mutation triggers rebuild preserves focus & caret
+    const textInput = viz.locator('[data-filter-field="spanName"][data-filter-type="text"]');
+    await textInput.focus();
+    await textInput.fill('create');
+    await viz.evaluate((el) => {
+      const f = document.createElement('trace-filter');
+      f.setAttribute('field', 'hasError');
+      f.setAttribute('label', 'Errors');
+      f.setAttribute('type', 'checkbox');
+      f.setAttribute('source', 'local');
+      el.append(f);
+    });
+    await expect(viz.locator('[data-filter-field="hasError"]')).toBeVisible();
+    await expect(textInput).toBeFocused();
+
+    // Non-text-only bar: Ctrl+F focuses the first control (checkbox/select/button)
+    const nonTextViz = await harness.mount({
+      id: 'viz2',
+      attrs: { height: '400' },
+      children: [
+        { tag: 'trace-filter', attrs: { field: 'hasError', label: 'Errors', type: 'checkbox', source: 'local' } },
+      ],
+      traceData: SAMPLE_TRACE,
+    });
+    await nonTextViz.locator('[part="plot"]').focus();
+    await page.keyboard.press('Control+f');
+    await expect(nonTextViz.locator('[data-filter-field="hasError"]')).toBeFocused();
   });
 });
