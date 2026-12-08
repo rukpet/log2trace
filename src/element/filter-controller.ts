@@ -16,8 +16,8 @@ import { FilterModel } from '../core/filter-model.ts';
 import type { TraceStore } from '../core/store.ts';
 import type { TraceVisualizerConfig } from './config.ts';
 import { emptyIndex, fetchFiltered, indexPayload, type FetchLike } from './data-source.ts';
-import { mappingLoader, type MappingLoader } from './mapping-loader.ts';
-import { MappingState } from './mapping-state.ts';
+import { MappingCodeError, mappingLoader, type MappingLoader } from './mapping-loader.ts';
+import { MappingState, missingMappingFallback } from './mapping-state.ts';
 
 /** What the controller needs of the filter bar. */
 export interface FilterBarLike {
@@ -143,7 +143,7 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
       });
       if (payload !== null && token === this.fetchToken) {
         // logs that need inference wait for the mapping code, and are dropped if another fetch started meanwhile
-        const index = await indexPayload(payload, () => config, this.host.mapping ?? new MappingState(), this.host.mappingLoader ?? mappingLoader, () => token === this.fetchToken);
+        const index = await indexPayload(payload, () => this.host.config(), this.host.mapping ?? new MappingState(), this.host.mappingLoader ?? mappingLoader, () => token === this.fetchToken);
         if (index !== null) this.host.store.setData(index);
       }
     } catch (error) {
@@ -151,7 +151,13 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
         // Same as a failed `data-url` load: the status message shows the error, not "No trace data loaded".
         this.host.store.setData(emptyIndex());
         this.host.mapping?.clear();
-        this.host.store.setPhase('error', error instanceof Error ? error.message : 'Failed to load trace data');
+        // Without `auto-mapping` the mapping code only adds suggested fields to the message: when it could
+        // not be loaded, the message lists the attributes to set, as for `data-url` and `logData`.
+        const current = this.host.config();
+        const message = error instanceof MappingCodeError && current.autoMapping !== true
+          ? missingMappingFallback(current)
+          : error instanceof Error ? error.message : 'Failed to load trace data';
+        this.host.store.setPhase('error', message);
       }
     } finally {
       if (token === this.fetchToken) {

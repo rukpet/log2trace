@@ -316,6 +316,47 @@ test('answers that need no inference never ask for the mapping code', async () =
   assert.equal(requested, 0);
 });
 
+test('without auto-mapping, an unavailable mapping file falls back to the missing-attributes message', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  const loader = createMappingLoader(() => Promise.reject(new Error('network down')));
+  const r = rig({ dataUrl: '/api', traceIdField: 'trace.id', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, undefined, loader);
+  r.callback = async () => logs;
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  await settle();
+  assert.equal(r.store.state.data.phase, 'error');
+  assert.match(r.store.state.data.error ?? '', /Add the auto-mapping attribute, or set service-name-field, span-name-field, timestamp-field\./);
+  assert.doesNotMatch(r.store.state.data.error ?? '', /Could not load/);
+});
+
+test('a fetch reads the current config after awaiting the response', async () => {
+  const logs = readDemoJson('data/fintech-logs.json') as LogEntry[];
+  let requested = 0;
+  const loader = createMappingLoader(() => { requested++; return Promise.resolve(MAPPING_API); });
+  let release: (data: LogEntry[]) => void = () => undefined;
+  const r = rig({ dataUrl: '/api', filterConfigs: [filter({ field: 'q', type: 'text', source: 'external' })] }, undefined, loader);
+  r.callback = () => new Promise((resolve) => { release = resolve; });
+  r.controller.configure();
+
+  user(r, 'q', 'external', 'a');
+  // The page sets a complete mapping while the fetch is still in flight.
+  Object.assign(r, {
+    config: {
+      ...r.config,
+      traceIdField: 'trace.id',
+      serviceNameField: 'service.name',
+      spanNameField: 'operation',
+      timestampField: 'ts',
+    },
+  });
+  release(logs);
+  await settle();
+  assert.equal(r.store.state.data.phase, 'ready');
+  assert.equal(r.store.state.data.index.size > 0, true);
+  assert.equal(requested, 0, 'the complete mapping that arrived mid-fetch skipped the mapping code');
+});
+
 test('dispose stops the bar', () => {
   const r = rig({});
   r.controller.dispose();
