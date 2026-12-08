@@ -8,7 +8,32 @@ export const ADVICE_MAX_SCHEMA = 24 * 1024;
 export const ADVICE_MAX_ANSWER = 64 * 1024;
 
 const CLAUDE_ARGS = ['-p', '--tools', '', '--strict-mcp-config', '--no-session-persistence'];
+// `agy` omits `-p`/`--print`: in `agy`, `-p` requires a string argument and cannot be combined with
+// `--input-format stream-json`, which is the documented headless protocol for reading prompts from stdin.
 const AGY_ARGS = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands'];
+/**
+ * Ephemeral `--settings` written per request for `agy`: `agy` has no `--tools ''` or `--no-session-persistence`
+ * flag, so `toolPermission: "strict"`, `agentMode: ""`, `allowNonWorkspaceAccess: false`, and explicit
+ * `permissions.deny` wildcards block all shell, file, web, and MCP tool calls (Deny > Ask > Allow).
+ */
+export const AGY_LOCKDOWN_SETTINGS = {
+  agentMode: '',
+  toolPermission: 'strict',
+  allowNonWorkspaceAccess: false,
+  disableSlashCommands: true,
+  permissions: {
+    allow: [],
+    ask: [],
+    deny: [
+      'command(*)',
+      'read_file(*)',
+      'write_file(*)',
+      'read_url(*)',
+      'execute_url(*)',
+      'mcp(*)',
+    ],
+  },
+};
 const VALID_PROVIDERS = new Set(['auto', 'claude', 'agy']);
 const VALID_MODEL_RE = /^[a-zA-Z0-9._:-]+$/;
 
@@ -192,9 +217,9 @@ export function findCli(name, options = {}) {
 }
 
 /**
- * Unwrap a Windows `.cmd`/`.bat` shim when it merely launches a bundled `.exe` or Node `.js`/`.mjs`/`.cjs`
- * entrypoint, so it can be spawned directly without `cmd.exe`. Falls back to `{ file, prefixArgs: [], shell: true }`
- * when no direct target can be resolved.
+ * Unwrap a Windows `.cmd`/`.bat` shim when it merely launches a Node `.js`/`.mjs`/`.cjs` entrypoint or
+ * a bundled `.exe` (skipping `node.exe` itself), so it can be spawned directly without `cmd.exe`.
+ * Falls back to `{ file, prefixArgs: [], shell: true }` when no direct target can be resolved.
  * @param {string} file
  * @param {{ platform?: string, execPath?: string, isFile?: (p: string) => boolean, readFile?: (p: string) => string }} [options]
  * @returns {{ file: string, prefixArgs: string[], shell: boolean }}
@@ -210,15 +235,17 @@ export function resolveCliCommand(file, options = {}) {
   const pathLib = path.win32;
   try {
     const content = readFile(file);
-    const exeTarget = /"%~?dp0%?\\([^"%]+\.exe)"/i.exec(content)?.[1];
-    if (exeTarget !== undefined) {
-      const exe = pathLib.join(pathLib.dirname(file), exeTarget);
-      if (isFile(exe)) return { file: exe, prefixArgs: [], shell: false };
-    }
+    // Check JS entrypoints before `.exe` so standard npm shims that reference `"%dp0%\node.exe"`
+    // unwrap to `node <script>` instead of bare `node.exe`.
     const jsTarget = /"%~?dp0%?\\([^"%]+\.[cm]?js)"/i.exec(content)?.[1];
     if (jsTarget !== undefined) {
       const script = pathLib.join(pathLib.dirname(file), jsTarget);
       if (isFile(script)) return { file: execPath, prefixArgs: [script], shell: false };
+    }
+    const exeTarget = /"%~?dp0%?\\([^"%]+\.exe)"/i.exec(content)?.[1];
+    if (exeTarget !== undefined && pathLib.basename(exeTarget).toLowerCase() !== 'node.exe') {
+      const exe = pathLib.join(pathLib.dirname(file), exeTarget);
+      if (isFile(exe)) return { file: exe, prefixArgs: [], shell: false };
     }
   } catch {}
   return { file, prefixArgs: [], shell: true };
@@ -238,17 +265,21 @@ export function formatAgyStdin(prompt) {
  * Untrusted log schema strings are never placed on a shell command line.
  * @param {'claude' | 'agy'} provider
  * @param {{ file: string, prefixArgs: string[], shell: boolean }} command
- * @param {{ schemaText?: string, schemaFilePath?: string, maxSchema?: number, agyModel?: string }} [options]
+ * @param {{ schemaText?: string, schemaFilePath?: string, settingsFilePath?: string, maxSchema?: number, agyModel?: string }} [options]
  * @returns {{ spawnFile: string, spawnArgs: string[], shell: boolean, schemaEnforced: boolean, notEnforcedReason: string }}
  */
 export function buildCliInvocation(provider, command, options = {}) {
   const schemaText = options.schemaText ?? '';
   const schemaFilePath = options.schemaFilePath;
+  const settingsFilePath = options.settingsFilePath;
   const maxSchema = options.maxSchema ?? ADVICE_MAX_SCHEMA;
   const agyModel = options.agyModel;
 
   if (provider === 'agy') {
     const args = [...AGY_ARGS];
+    if (typeof settingsFilePath === 'string' && settingsFilePath !== '') {
+      args.push('--settings', settingsFilePath);
+    }
     if (agyModel) args.push('--model', agyModel);
     const schemaEnforced = !command.shell && schemaText !== '' && typeof schemaFilePath === 'string' && schemaFilePath !== '';
     const notEnforcedReason = schemaText === '' ? 'no schema in the request'
@@ -256,9 +287,10 @@ export function buildCliInvocation(provider, command, options = {}) {
         : 'no schema file path provided';
     if (schemaEnforced) args.push('--json-schema', schemaFilePath);
     if (command.shell) {
+      const settingsPart = typeof settingsFilePath === 'string' && settingsFilePath !== '' ? ' --settings settings.json' : '';
       const modelPart = agyModel ? ` --model ${agyModel}` : '';
       return {
-        spawnFile: `"${command.file}" ${AGY_ARGS.join(' ')}${modelPart}`,
+        spawnFile: `"${command.file}" ${AGY_ARGS.join(' ')}${settingsPart}${modelPart}`,
         spawnArgs: [],
         shell: true,
         schemaEnforced: false,

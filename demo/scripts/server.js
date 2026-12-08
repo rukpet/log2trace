@@ -7,6 +7,7 @@ import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import {
   ADVICE_MAX_SCHEMA,
+  AGY_LOCKDOWN_SETTINGS,
   buildCliInvocation,
   cliFailureLines,
   createAdviceSlot,
@@ -25,7 +26,8 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SITE_DIR = path.resolve(__dirname, '..', 'site');
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 3000;
+const rawPort = process.env.PORT !== undefined && process.env.PORT.trim() !== '' ? Number(process.env.PORT) : NaN;
+const PORT = Number.isInteger(rawPort) && rawPort >= 0 && rawPort <= 65535 ? rawPort : 3000;
 const advisorConfig = parseAdvisorConfig(process.argv.slice(2), process.env);
 if (!advisorConfig.ok) {
   console.error(advisorConfig.error);
@@ -194,12 +196,12 @@ function killTree(child) {
 }
 
 /**
- * Run a CLI advisor (`claude` or `agy`) in an isolated temporary directory with the prompt on
- * standard input; resolves to `{ output, schemaEnforced }`. Rejects with an Error whose `code` is
- * `'timeout'`, `'failed'`, `'missing'` when the CLI cannot be started, `'aborted'` when the client
- * closed the request, or `'superseded'` when a newer request took its place (`signal` aborts).
+ * Run a CLI advisor (`claude` or `agy`) in `cwd` with the prompt on standard input; resolves to its
+ * stdout text. Rejects with an Error whose `code` is `'timeout'`, `'failed'`, `'missing'` when the
+ * CLI cannot be started, `'aborted'` when the client closed the request, or `'superseded'` when a
+ * newer request took its place (`signal` aborts).
  */
-function runCliAdvisor(provider, command, options, prompt, res, signal) {
+function runCliAdvisor(provider, invocation, cwd, prompt, res, signal) {
   return new Promise((resolve, reject) => {
     const fail = (code, message) => reject(Object.assign(new Error(message), { code }));
     // A newer request already took the place of this one, while its body was still being read.
@@ -207,18 +209,6 @@ function runCliAdvisor(provider, command, options, prompt, res, signal) {
       fail('superseded', 'a newer mapping request replaced this one');
       return;
     }
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'log2trace-advice-'));
-    let schemaFilePath;
-    if (provider === 'agy' && !command.shell && options.schemaText !== '') {
-      schemaFilePath = path.join(cwd, 'schema.json');
-      fs.writeFileSync(schemaFilePath, options.schemaText, 'utf8');
-    }
-    const invocation = buildCliInvocation(provider, command, {
-      schemaText: options.schemaText,
-      schemaFilePath,
-      maxSchema: ADVICE_MAX_SCHEMA,
-      agyModel: options.agyModel,
-    });
     const child = invocation.shell
       ? spawn(invocation.spawnFile, { shell: true, windowsHide: true, cwd })
       : spawn(invocation.spawnFile, invocation.spawnArgs, { windowsHide: true, cwd });
@@ -229,7 +219,6 @@ function runCliAdvisor(provider, command, options, prompt, res, signal) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      fs.rm(cwd, { recursive: true, force: true }, () => {});
       action();
     };
     // The page went away (closed, reloaded): stop the CLI instead of letting it run to the timeout.
@@ -247,7 +236,7 @@ function runCliAdvisor(provider, command, options, prompt, res, signal) {
     child.on('error', (error) => done(() => fail(error.code === 'ENOENT' ? 'missing' : 'failed', `could not start ${provider}: ${error.message}`)));
     child.on('close', (code) => done(() => {
       if (code === 0) {
-        resolve({ output, schemaEnforced: invocation.schemaEnforced });
+        resolve(output);
         return;
       }
       // stderr and stdout (with JSON/stream-json the error is often on stdout) stay in this terminal.
@@ -313,27 +302,36 @@ async function answerMappingAdvice(req, res, signal, requestedProvider) {
   const provider = selection.provider;
   const command = resolveCliCommand(selection.file);
   const schemaText = schemaValue !== null && typeof schemaValue === 'object' && !Array.isArray(schemaValue) ? JSON.stringify(schemaValue) : '';
-  const preview = buildCliInvocation(provider, command, {
-    schemaText,
-    schemaFilePath: provider === 'agy' ? 'schema.json' : undefined,
-    maxSchema: ADVICE_MAX_SCHEMA,
-    agyModel: advisorConfig.agyModel,
-  });
-  const fields = countFields(profile);
-  adviceLog(`request (${provider}): ${(Buffer.byteLength(body) / 1024).toFixed(1)} KB, prompt ${prompt.length} characters, ${fields === undefined ? 'no profile fields' : `${fields} fields`}, schema ${preview.schemaEnforced ? 'enforced' : `not enforced (${preview.notEnforcedReason})`}`);
-  adviceLog(`starting ${command.file}${command.prefixArgs.length > 0 ? ` ${command.prefixArgs.join(' ')}` : ''}${preview.shell ? ' (through a shell)' : ''}`);
   const started = Date.now();
   const seconds = () => ((Date.now() - started) / 1000).toFixed(1);
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'log2trace-advice-'));
   try {
-    const { output, schemaEnforced } = await runCliAdvisor(provider, command, {
+    let settingsFilePath;
+    let schemaFilePath;
+    if (provider === 'agy') {
+      settingsFilePath = path.join(cwd, 'settings.json');
+      fs.writeFileSync(settingsFilePath, JSON.stringify(AGY_LOCKDOWN_SETTINGS), 'utf8');
+      if (!command.shell && schemaText !== '') {
+        schemaFilePath = path.join(cwd, 'schema.json');
+        fs.writeFileSync(schemaFilePath, schemaText, 'utf8');
+      }
+    }
+    const invocation = buildCliInvocation(provider, command, {
       schemaText,
+      schemaFilePath,
+      settingsFilePath,
+      maxSchema: ADVICE_MAX_SCHEMA,
       agyModel: advisorConfig.agyModel,
-    }, prompt, res, signal);
+    });
+    const fields = countFields(profile);
+    adviceLog(`request (${provider}): ${(Buffer.byteLength(body) / 1024).toFixed(1)} KB, prompt ${prompt.length} characters, ${fields === undefined ? 'no profile fields' : `${fields} fields`}, schema ${invocation.schemaEnforced ? 'enforced' : `not enforced (${invocation.notEnforcedReason})`}`);
+    adviceLog(`starting ${command.file}${command.prefixArgs.length > 0 ? ` ${command.prefixArgs.join(' ')}` : ''}${invocation.shell ? ' (through a shell)' : ''}`);
+    const output = await runCliAdvisor(provider, invocation, cwd, prompt, res, signal);
     let answer;
     if (provider === 'claude') {
-      answer = schemaEnforced ? parseClaudeStructuredOutput(output) : extractJsonObject(output);
+      answer = invocation.schemaEnforced ? parseClaudeStructuredOutput(output) : extractJsonObject(output);
       if (answer === undefined) {
-        const text = schemaEnforced
+        const text = invocation.schemaEnforced
           ? 'claude did not return an answer in the shape of the schema.'
           : 'claude did not answer with a JSON object.';
         adviceLog(`failed after ${seconds()} s: ${text} Output of claude (first 500 characters): ${output.slice(0, 500)}`, true);
@@ -341,7 +339,7 @@ async function answerMappingAdvice(req, res, signal, requestedProvider) {
         return;
       }
     } else {
-      const parsed = parseAgyStreamOutput(output, schemaEnforced);
+      const parsed = parseAgyStreamOutput(output, invocation.schemaEnforced);
       if (!parsed.ok) {
         if (parsed.detail) adviceLog(`agy error detail: ${truncate(parsed.detail, 2000)}`, true);
         adviceLog(`failed after ${seconds()} s: ${parsed.error} Output of agy (first 500 characters): ${output.slice(0, 500)}`, true);
@@ -350,7 +348,7 @@ async function answerMappingAdvice(req, res, signal, requestedProvider) {
       }
       answer = parsed.answer;
     }
-    adviceLog(`answered (${provider}) in ${seconds()} s${schemaEnforced ? '' : ' (no schema enforced)'}`);
+    adviceLog(`answered (${provider}) in ${seconds()} s${invocation.schemaEnforced ? '' : ' (no schema enforced)'}`);
     adviceLog(`answer: ${truncate(JSON.stringify(answer), 2000)}`);
     sendJson(res, 200, answer);
   } catch (error) {
@@ -364,6 +362,8 @@ async function answerMappingAdvice(req, res, signal, requestedProvider) {
     sendText(res, error.code === 'missing' ? 501 : 502, error.code === 'missing'
       ? `${provider} could not be started on this server.`
       : String(error.message).slice(0, 300));
+  } finally {
+    fs.rm(cwd, { recursive: true, force: true }, () => {});
   }
 }
 
