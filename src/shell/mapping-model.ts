@@ -7,7 +7,8 @@
 
 import type { TransformConfig } from '../core/index.ts';
 import type { MappingResult } from '../core/mapping/index.ts';
-import { LOW_CONFIDENCE, mappingToAttributes } from '../core/mapping/describe.ts';
+import { mappingToAttributes } from '../core/mapping/describe.ts';
+import { LOW_CONFIDENCE } from '../core/mapping/types.ts';
 
 export { LOW_CONFIDENCE };
 

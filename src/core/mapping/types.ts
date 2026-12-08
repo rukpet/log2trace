@@ -19,6 +19,9 @@ export const MAPPING_ROLES: readonly MappingRole[] = [
   'spanGroupFields', 'parentSpanLookupFields', 'statusCodeField',
 ];
 
+/** An inferred choice below this confidence asks for a second look. */
+export const LOW_CONFIDENCE = 0.6;
+
 /** Where a choice came from: set by the caller, worked out by the heuristics, or suggested by a model. */
 export type MappingSource = 'fixed' | 'heuristic' | 'model';
 

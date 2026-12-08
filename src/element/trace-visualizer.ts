@@ -40,7 +40,6 @@ import {
   type TransformConfig,
 } from '../core/index.ts';
 import type { MappingResult } from '../core/mapping/index.ts';
-import { describeMapping } from '../core/mapping/describe.ts';
 import type { SpanIndex } from '../core/span-index.ts';
 import * as a11yStyles from '../kit/a11y.css.ts';
 import { h } from '../kit/dom.ts';
@@ -62,7 +61,7 @@ import type { ViewOptions } from '../kit/view-options.ts';
 import { DetailPanel } from '../shell/detail.ts';
 import { FilterBar } from '../shell/filter-bar.ts';
 import { createLegend } from '../shell/legend.ts';
-import { copyableMapping, wasInferred } from '../shell/mapping-model.ts';
+import { wasInferred } from '../shell/mapping-model.ts';
 import { createCopyAttributes, createMappingButton, type MappingButton } from '../shell/mapping-panel.ts';
 import * as shellStyles from '../shell/shell.css.ts';
 import { createToolbar, type Toolbar } from '../shell/toolbar.ts';
@@ -996,8 +995,11 @@ export class TraceVisualizerElement extends HTMLElement {
   }
 
   private renderMapping(result: MappingResult): void {
-    const actions = result.config === null ? [] : [createCopyAttributes(copyableMapping(result))];
-    this.detail.show(`mapping:${this.mappingVersion}`, describeMapping(result), { label: 'Mapping', actions });
+    // the description is in the mapping file, which inferred this result, so it is loaded already
+    const api = this.mappingState.api ?? mappingLoader.loaded();
+    if (api === null) return;
+    const actions = result.config === null ? [] : [createCopyAttributes(api.copyableMapping(result))];
+    this.detail.show(`mapping:${this.mappingVersion}`, api.describeMapping(result), { label: 'Mapping', actions });
   }
 
   private emit(type: string, detail: unknown): void {

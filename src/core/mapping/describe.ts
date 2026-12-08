@@ -10,7 +10,9 @@
 
 import type { TransformConfig } from '../config.ts';
 import type { InfoGroup, InfoModel, InfoRow, InfoSection } from '../describe.ts';
-import { MAPPING_ROLES, type MappingChoice, type MappingResult, type MappingRole } from './types.ts';
+import { LOW_CONFIDENCE, MAPPING_ROLES, type MappingChoice, type MappingResult, type MappingRole } from './types.ts';
+
+export { LOW_CONFIDENCE };
 
 const ROLE_LABELS: Record<MappingRole, string> = {
   traceIdField: 'Trace id',
@@ -23,9 +25,6 @@ const ROLE_LABELS: Record<MappingRole, string> = {
 };
 
 const SOURCE_LABELS = { fixed: 'set explicitly', heuristic: 'inferred', model: 'suggested by a model' } as const;
-
-/** An inferred choice below this confidence asks for a second look. */
-export const LOW_CONFIDENCE = 0.6;
 
 function pathText(path: string | string[] | null): string {
   if (path === null) return 'not set';

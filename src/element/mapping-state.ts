@@ -15,15 +15,18 @@ import type { TransformConfig } from '../core/index.ts';
 import type { Advisor, MappingResult } from '../core/mapping/index.ts';
 import { MAPPING_ROLES } from '../core/mapping/types.ts';
 import type { LogEntry } from '../core/config.ts';
-import { attributeString, wasInferred } from '../shell/mapping-model.ts';
+import { wasInferred } from '../shell/mapping-model.ts';
 import type { TraceVisualizerConfig } from './config.ts';
 
 /**
  * The part of the mapping code the element calls. It is loaded on demand (see `mapping-loader.ts`) and
  * handed to the functions here, so that this file, and with it the element, carries none of the
- * inference. Only the roles and the description of a mapping (small) are imported directly.
+ * inference. That includes what only runs once a mapping was inferred: its description for the panel
+ * and the attributes that write it down. Only the roles (small) are imported directly.
  */
-export type MappingApi = Pick<typeof import('../core/mapping/index.ts'), 'inferTransformConfig' | 'inferWithAdvisor' | 'chromeAdvisor' | 'urlAdvisor'>;
+export type MappingApi =
+  & Pick<typeof import('../core/mapping/index.ts'), 'inferTransformConfig' | 'inferWithAdvisor' | 'chromeAdvisor' | 'urlAdvisor' | 'describeMapping'>
+  & Pick<typeof import('../shell/mapping-model.ts'), 'attributeString' | 'copyableMapping'>;
 
 /** The mapping could not be worked out or is missing; the message is for the status area. */
 export class MappingError extends Error {
@@ -111,7 +114,7 @@ export function missingMappingMessage(logs: readonly LogEntry[], config: TraceVi
   if (result.config === null) {
     return `These look like plain logs without a complete mapping, and none could be inferred. Set ${missingAttributes(fixed).join(', ')}.`;
   }
-  return `These look like plain logs without a complete mapping. Add the auto-mapping attribute, or set these attributes:\n${attributeString(result.config, '\n')}`;
+  return `These look like plain logs without a complete mapping. Add the auto-mapping attribute, or set these attributes:\n${api.attributeString(result.config, '\n')}`;
 }
 
 /**
@@ -158,7 +161,7 @@ export class MappingState {
    */
   private heuristic: MappingResult | null = null;
   /** The mapping code of the latest inference, which a new question to a model is asked with. */
-  private api: MappingApi | null = null;
+  private code: MappingApi | null = null;
   private key = '';
   private stale = false;
   /** Bumped by everything that makes a pending advisor answer out of date. */
@@ -184,6 +187,11 @@ export class MappingState {
     return this.applied;
   }
 
+  /** The mapping code {@link result} was inferred with: set whenever `result` is, so describing it needs no load. */
+  get api(): MappingApi | null {
+    return this.code;
+  }
+
   /** The next load works the mapping out again (`auto-mapping` or `data-url` changed). The current one stays until then. */
   invalidate(): void {
     this.stale = true;
@@ -198,13 +206,13 @@ export class MappingState {
    */
   reconsult(): void {
     const heuristic = this.heuristic;
-    if (heuristic === null || heuristic.config === null || this.applied === null || this.stale || this.refinement === undefined || this.api === null) {
+    if (heuristic === null || heuristic.config === null || this.applied === null || this.stale || this.refinement === undefined || this.code === null) {
       this.invalidate();
       return;
     }
     this.generation++; // an answer still on its way is for the old advisor
     this.cancelPending();
-    this.consult(heuristic, setTransformFields(this.refinement.config()), this.api);
+    this.consult(heuristic, setTransformFields(this.refinement.config()), this.code);
   }
 
   /**
@@ -241,7 +249,7 @@ export class MappingState {
     if (this.applied === null) return;
     this.applied = null;
     this.heuristic = null;
-    this.api = null;
+    this.code = null;
     this.key = '';
     this.onChange?.(null, 'applied');
   }
@@ -267,7 +275,7 @@ export class MappingState {
     }
     this.applied = result;
     this.heuristic = result;
-    this.api = api;
+    this.code = api;
     this.key = key;
     this.stale = false;
     this.latest = logs as LogEntry[];

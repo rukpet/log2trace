@@ -9,3 +9,6 @@
 export { inferTransformConfig } from '../core/mapping/infer.ts';
 export { inferWithAdvisor } from '../core/mapping/advice.ts';
 export { chromeAdvisor, urlAdvisor } from '../core/mapping/advisors.ts';
+// Only needed once a mapping was inferred (the panel, the attributes to copy or set), so they wait here too.
+export { describeMapping } from '../core/mapping/describe.ts';
+export { attributeString, copyableMapping } from '../shell/mapping-model.ts';

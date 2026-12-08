@@ -14,8 +14,8 @@ import { makeVanillaExtractPlugins } from '../build/vanilla-extract.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 
-/** The mapping modules small enough to be in the element itself: the roles, and the description of a mapping. */
-const ALLOWED_IN_ELEMENT = ['core/mapping/types.ts', 'core/mapping/describe.ts'];
+/** The mapping modules small enough to be in the element itself: the roles. */
+const ALLOWED_IN_ELEMENT = ['core/mapping/types.ts'];
 
 /** The same rewrite as `esbuild.config.js`: the dynamic import of the chunk entry becomes the mapping file. */
 const mappingImport: esbuild.Plugin = {
@@ -50,7 +50,7 @@ test('the inference is in the mapping file only; the element holds just the smal
   const inElement = sources(jsOutput(element.metafile)).filter((file) => file.includes('core/mapping/'));
   assert.deepEqual(inElement.filter((file) => !ALLOWED_IN_ELEMENT.some((allowed) => file.endsWith(allowed))), [], 'only the allowed mapping modules are in the element');
   const inChunk = sources(jsOutput(chunk.metafile));
-  for (const file of ['core/mapping/infer.ts', 'core/mapping/advice.ts', 'core/mapping/advisors.ts', 'core/mapping/profile.ts']) {
+  for (const file of ['core/mapping/infer.ts', 'core/mapping/advice.ts', 'core/mapping/advisors.ts', 'core/mapping/profile.ts', 'core/mapping/describe.ts']) {
     assert.ok(inChunk.some((source) => source.endsWith(file)), `${file} is in the mapping file`);
   }
 });
