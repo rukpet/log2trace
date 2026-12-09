@@ -58,11 +58,13 @@ export interface FilterHost<B extends FilterBarLike = FilterBarLike> {
 
 /**
  * How long to wait before the bar's code is tried again on its own after a failure: longer after each
- * failure in a row, then every 30 s for as long as it keeps failing. A page that waits for a required
- * filter has no other way back once the file is reachable again: its data does not change and it may
- * have no other view to open.
+ * failure in a row, then every 30 s, for up to {@link BAR_RETRY_FOR_MS} in all. A page that waits for a
+ * required filter has no other way back once the file is reachable again: its data does not change and
+ * it may have no other view to open.
  */
 const BAR_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
+/** How long the automatic tries go on: a file still missing after that is unlikely to come back, so only a data change or another view tries again. */
+const BAR_RETRY_FOR_MS = 5 * 60_000;
 
 const startTimer = (run: () => void, ms: number): (() => void) => {
   const id = setTimeout(run, ms);
@@ -84,6 +86,8 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
   private stopRetry: (() => void) | null = null;
   /** How many tries of the bar's code in a row failed: the next automatic try waits longer. */
   private failuresInARow = 0;
+  /** How long the automatic tries since the first failure in a row have waited, in all. */
+  private retriedForMs = 0;
   private isFetching = false;
   private fetchToken = 0;
 
@@ -91,7 +95,7 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
    * @param host - The element.
    * @param loadBar - Loads the bar's code and gives the function that makes the bar from the handlers it must call.
    *   Called when the configuration has filters; a rejection is shown as {@link barError} and tried again on its
-   *   own (after 1 s, then longer), and also when the data changes or another view opens.
+   *   own (after 1 s, then longer, for up to 5 minutes), and also when the data changes or another view opens.
    */
   constructor(host: FilterHost<B>, loadBar: () => Promise<(events: FilterBarEvents) => B>) {
     this.host = host;
@@ -176,11 +180,13 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
     );
   }
 
-  /** Try the bar's code again after a while, unless a try is already waiting. */
+  /** Try the bar's code again after a while, unless a try is already waiting or the tries have gone on long enough. */
   private scheduleRetry(): void {
     if (this.stopRetry !== null) return;
     const delay = BAR_RETRY_MS[Math.min(this.failuresInARow, BAR_RETRY_MS.length - 1)];
+    if (this.retriedForMs + delay > BAR_RETRY_FOR_MS) return;
     this.failuresInARow++;
+    this.retriedForMs += delay;
     this.stopRetry = (this.host.setTimer ?? startTimer)(() => {
       this.stopRetry = null;
       this.retryBar();
@@ -191,6 +197,7 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
     this.stopRetry?.();
     this.stopRetry = null;
     this.failuresInARow = 0;
+    this.retriedForMs = 0;
   }
 
   private setFailure(message: string | null): void {

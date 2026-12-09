@@ -641,6 +641,21 @@ test('a try from new data while a retry waits does not start a second timer, and
   assert.equal(waiting(again)[0]?.ms, 2_000);
 });
 
+test('the automatic tries stop after 5 minutes of failures, and a data change or another view still tries', async () => {
+  const r = rig({ filterConfigs: [filter({ field: 'spanName', type: 'text', source: 'local' })] }, undefined, undefined, () => Promise.reject(new Error('offline')));
+  await configure(r);
+  while (waiting(r).length > 0) await fireTimer(r);
+  const waited = r.timers.reduce((sum, timer) => sum + timer.ms, 0);
+  assert.equal(waited, 1_000 + 2_000 + 5_000 + 10_000 + 9 * 30_000, 'every try that fits in 5 minutes, and no more');
+  assert.equal(r.loads, 1 + r.timers.length);
+  assert.equal(r.controller.barError, 'offline', 'the error stays');
+
+  r.controller.retryBar();
+  await settle();
+  assert.equal(r.loads, 2 + r.timers.length, 'another view tries once more');
+  assert.deepEqual(waiting(r), [], 'without starting the automatic tries again');
+});
+
 test('the automatic retry stops when the filters are gone or the controller is disposed', async () => {
   const failing = (): Promise<never> => Promise.reject(new Error('offline'));
   const removed = rig({ filterConfigs: [filter({ field: 'spanName', type: 'text', source: 'local' })] }, undefined, undefined, failing);
