@@ -191,7 +191,11 @@ export class TraceVisualizerElement extends HTMLElement {
   private active: ActiveView | null = null;
   /** The line shown in the bar's place while the bar's code could not be loaded. */
   private barNotice: HTMLElement | null = null;
-  /** The view that was shown when another one, still loading, took its place; the `view-changed` event names it as previous. */
+  /**
+   * The view that was shown when another one, still loading, took its place; the `view-changed` event names it as previous.
+   * The event reports views that were mounted: a view whose code never arrived (or that the page left before it did) is
+   * neither a `view` nor a `previous`, so leaving it for the view that was shown before fires nothing.
+   */
   private leftForLoading: string | null = null;
   /** The view whose code is on its way (or failed to come): its tab is active and the surface shows a notice. */
   private loading: ViewDefinition | null = null;
@@ -842,6 +846,7 @@ export class TraceVisualizerElement extends HTMLElement {
     if (this.connected === null) return;
     const definition = getView(id);
     if (definition === undefined || this.active?.definition.id === id) return;
+    this.filters.retryBar(); // a bar that failed to load gets another try when the page moves to another view
     if (!isViewReady(definition)) {
       this.loadViewThenShow(definition);
       return;

@@ -109,5 +109,33 @@ for (const bundle of ['dev', 'min'] as const) {
       await nameInput(viz).fill('chargeCard');
       await expect(viz.locator('[role="status"][aria-live="polite"]')).toHaveText('1 of 5 spans match');
     });
+
+    test('a page whose data never changes tries the file again when another view is opened', async ({ page, harness }) => {
+      harness.allowConsoleErrors();
+      const requested = watchFiltersChunk(page);
+      let failing = true;
+      await page.route('**/log2trace-filters*.js', async (route) => {
+        if (failing) await route.abort();
+        else await route.continue();
+      });
+      await harness.openBlank({ bundle });
+      const viz = await harness.mount({
+        attrs: { height: '480' },
+        children: [SPAN_NAME, { tag: 'trace-view', attrs: { type: 'waterfall' } }, { tag: 'trace-view', attrs: { type: 'flame' } }],
+        traceData: SAMPLE_TRACE,
+      });
+      await expect(viz.locator('[role="alert"]')).toContainText('Could not load the filter bar code');
+      expect(requested).toHaveLength(1);
+
+      const tabs = viz.locator('[part="tabs"]');
+      await tabs.getByRole('tab', { name: 'Flame graph' }).click(); // still failing: one more try, one more error
+      await expect.poll(() => requested.length).toBe(2);
+      await expect(viz.locator('[role="alert"]')).toContainText('Could not load the filter bar code');
+
+      failing = false;
+      await tabs.getByRole('tab', { name: 'Waterfall' }).click();
+      await expect(nameInput(viz)).toBeVisible();
+      await expect(viz.locator('[role="alert"]')).toHaveCount(0);
+    });
   });
 }

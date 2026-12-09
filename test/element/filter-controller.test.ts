@@ -532,6 +532,24 @@ test('a bar that arrives after dispose is ignored, and a later configure asks ag
   assert.ok(r.controller.bar !== null);
 });
 
+test('retryBar tries again after a failure, and only then', async () => {
+  let attempts = 0;
+  const r = rig({ filterConfigs: [filter({ field: 'spanName', type: 'text', source: 'local' })] }, undefined, undefined, () => {
+    attempts++;
+    return attempts === 1 ? Promise.reject(new Error('offline')) : Promise.resolve((events) => new FakeBar(events));
+  });
+  r.controller.retryBar();
+  assert.equal(r.loads, 0, 'nothing failed yet, so nothing is retried');
+  await configure(r);
+  assert.equal(r.controller.barError, 'offline');
+  r.controller.retryBar();
+  await settle();
+  assert.equal(r.controller.barError, null, 'the retry brought the bar');
+  assert.notEqual(r.controller.bar, null);
+  r.controller.retryBar();
+  assert.equal(attempts, 2, 'with the bar here a retry asks for nothing');
+});
+
 test('a failure that arrives after the filters were removed is not shown', async () => {
   const held = heldBarCode();
   const r = rig({ filterConfigs: [filter({ field: 'spanName', type: 'text', source: 'local' })] }, undefined, undefined, held.code);

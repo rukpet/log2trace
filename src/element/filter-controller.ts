@@ -114,6 +114,14 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
     if (this.failure !== null) this.requestBar();
   }
 
+  /**
+   * Try the bar's code again if the last try failed (the element calls it when the page moves to another view,
+   * so a page whose data never changes can recover too). Does nothing while the bar is here or on its way.
+   */
+  retryBar(): void {
+    if (this.failure !== null) this.requestBar();
+  }
+
   /** Load the bar's code, unless it is here, on its way, or there are no filters to draw. */
   private requestBar(): void {
     if (this.current !== null || this.barPending || this.model.configs.length === 0) return;
