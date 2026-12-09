@@ -6,7 +6,7 @@
  */
 
 import { style } from '@vanilla-extract/css';
-import { vars } from '../kit/theme/tokens.css.ts';
+import { vars } from '../../kit/theme/tokens.css.ts';
 
 /** Never takes more than half of the element: on a narrow one the bar scrolls and the chart stays in view. */
 export const container = style({

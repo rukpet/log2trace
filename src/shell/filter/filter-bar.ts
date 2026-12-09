@@ -7,9 +7,9 @@
  * option lists change, for instance when `auto` dropdowns learn their options from new data.
  */
 
-import type { FilterFieldConfig, FilterSource, FilterValue } from '../core/config.ts';
-import type { FilterModel } from '../core/filter-model.ts';
-import { h } from '../kit/dom.ts';
+import type { FilterFieldConfig, FilterSource, FilterValue } from '../../core/config.ts';
+import type { FilterModel } from '../../core/filter-model.ts';
+import { h } from '../../kit/dom.ts';
 import * as styles from './filter-bar.css.ts';
 
 /** What the bar tells its owner. */

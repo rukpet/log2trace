@@ -16,6 +16,7 @@ import { DisplayRowKind } from './model/projection.ts';
 import type { StatsDomPainter } from './paint/dom.ts';
 import { mountStatsDomPainter } from './paint/dom-mount.ts';
 import { SORT_COLUMNS, readStatsSettings, type SortColumn } from './settings.ts';
+import * as meta from './meta.ts';
 import * as styles from './view.css.ts';
 
 const NAV_KEY_NAMES: Readonly<Partial<Record<Key, string>>> = {
@@ -432,8 +433,8 @@ export class StatsView implements TraceView {
 
 /** The trace statistics view, as the element lists it. */
 export const statsDefinition: ViewDefinition = {
-  id: 'stats',
-  label: 'Stats',
-  capabilities: { legend: true },
+  id: meta.id,
+  label: meta.label,
+  capabilities: meta.capabilities,
   create: () => new StatsView(),
 };

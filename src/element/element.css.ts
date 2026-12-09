@@ -84,5 +84,15 @@ export const messageDetail = style({
   borderRadius: 4,
 });
 
+/** The line in the bar's place when the bar's code could not be loaded; the data stays visible below it. */
+export const barNotice = style({
+  flex: 'none',
+  padding: '6px 12px',
+  fontSize: 12,
+  color: vars.color.error,
+  background: vars.color.surface,
+  borderBottom: `1px solid ${vars.color.border}`,
+});
+
 /** Holds the active view's toolbar; the toolbar is built again when the view changes. */
 export const toolbarSlot = style({ flex: 'none' });

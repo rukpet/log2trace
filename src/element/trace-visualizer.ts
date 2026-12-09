@@ -59,7 +59,7 @@ import {
 } from '../kit/view.ts';
 import type { ViewOptions } from '../kit/view-options.ts';
 import { DetailPanel } from '../shell/detail.ts';
-import { FilterBar } from '../shell/filter-bar.ts';
+import type { FilterBar } from '../shell/filter/filter-bar.ts';
 import { createLegend } from '../shell/legend.ts';
 import { wasInferred } from '../shell/mapping-model.ts';
 import { createCopyAttributes, createMappingButton, type MappingButton } from '../shell/mapping-panel.ts';
@@ -67,27 +67,27 @@ import * as shellStyles from '../shell/shell.css.ts';
 import { createToolbar, type Toolbar } from '../shell/toolbar.ts';
 import { Tooltip } from '../shell/tooltip.ts';
 import { createViewTabs, type ViewTabs } from '../shell/view-tabs.ts';
-import { flameDefinition } from '../views/flame/view.ts';
-import { lanesDefinition } from '../views/lanes/view.ts';
-import { sequenceDefinition } from '../views/sequence/view.ts';
-import { serviceDefinition } from '../views/service/view.ts';
-import { statsDefinition } from '../views/stats/view.ts';
 import type { WaterfallController } from '../views/waterfall/controller.ts';
 import type { PainterStats, WaterfallPainter } from '../views/waterfall/paint/dom.ts';
 import { WaterfallView, waterfallDefinition } from '../views/waterfall/view.ts';
 import { isTransformReady, kindColorOverrides, mergeConfig, readConfig, readViews, type TraceVisualizerConfig } from './config.ts';
 import { fetchJson, indexLogs, indexPayload, needsMappingApi, payloadToIndex } from './data-source.ts';
 import { FilterController } from './filter-controller.ts';
+import { filterBarLoader } from './filter-loader.ts';
 import { MappingCodeError, mappingLoader } from './mapping-loader.ts';
 import { MappingError, MappingState, TRANSFORM_KEYS, allRolesSet, mappingSource, missingMappingFallback, needsInference, type MappingChange } from './mapping-state.ts';
 import * as styles from './element.css.ts';
+import { flameLazy, lanesLazy, sequenceLazy, serviceLazy, statsLazy } from './lazy-views.ts';
+import { createViewNotice } from './view-notice.ts';
+import { createViewPrefetcher, ensureViewReady, isViewReady } from './view-loader.ts';
 
+// The waterfall is in this file; the other views are files of their own that load when they are needed.
 registerView(waterfallDefinition);
-registerView(lanesDefinition);
-registerView(flameDefinition);
-registerView(serviceDefinition);
-registerView(sequenceDefinition);
-registerView(statsDefinition);
+registerView(lanesLazy);
+registerView(flameLazy);
+registerView(serviceLazy);
+registerView(sequenceLazy);
+registerView(statsLazy);
 
 const styleSheet = new CSSStyleSheet();
 styleSheet.replaceSync(componentCss);
@@ -189,6 +189,17 @@ export class TraceVisualizerElement extends HTMLElement {
   private toolbar: Toolbar | null = null;
   private connected: Connected | null = null;
   private active: ActiveView | null = null;
+  /** The line shown in the bar's place while the bar's code could not be loaded. */
+  private barNotice: HTMLElement | null = null;
+  /**
+   * The view that was shown when another one, still loading, took its place; the `view-changed` event names it as previous.
+   * The event reports views that were mounted: a view whose code never arrived (or that the page left before it did) is
+   * neither a `view` nor a `previous`, so leaving it for the view that was shown before fires nothing.
+   */
+  private leftForLoading: string | null = null;
+  /** The view whose code is on its way (or failed to come): its tab is active and the surface shows a notice. */
+  private loading: ViewDefinition | null = null;
+  private readonly prefetcher = createViewPrefetcher();
   private readonly viewStates = new Map<string, unknown>();
   private readonly selectionWhenHidden = new Map<string, SpanId | null>();
   private programmatic: TraceVisualizerConfig = {};
@@ -256,12 +267,14 @@ export class TraceVisualizerElement extends HTMLElement {
           this.filterFetches++; // logs still waiting for the mapping code are not shown over it
         },
         mapping: this.mappingState,
+        // the bar is a file of its own: it goes in front of the tabs when it arrives
+        barReady: (bar) => this.tabs.element.before(bar.element),
       },
-      (events) => new FilterBar(events),
+      filterBarLoader(this.shadow),
     );
 
     this.shadow.append(
-      h('div', { class: styles.root, part: 'root' }, this.filters.bar.element, this.tabs.element, this.toolbarSlot, h('div', { class: styles.body }, this.stage, this.detail.element)),
+      h('div', { class: styles.root, part: 'root' }, this.tabs.element, this.toolbarSlot, h('div', { class: styles.body }, this.stage, this.detail.element)),
     );
 
     this.shared.subscribe((change) => this.onStoreChange(change));
@@ -701,7 +714,8 @@ export class TraceVisualizerElement extends HTMLElement {
 
     // a click anywhere but in the filter bar closes its open multiselect
     const onOutside = (event: Event): void => {
-      if (!event.composedPath().includes(this.filters.bar.element)) this.filters.bar.closePanels();
+      const bar = this.filters.bar;
+      if (bar !== null && !event.composedPath().includes(bar.element)) bar.closePanels();
     };
     this.shadow.addEventListener('click', onOutside, true);
     cleanups.push(() => this.shadow.removeEventListener('click', onOutside, true));
@@ -718,8 +732,8 @@ export class TraceVisualizerElement extends HTMLElement {
         if (this.showingMapping) this.closeMapping();
         if (this.detail.focus()) event.preventDefault();
       } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'f') {
-        if (this.filters.bar.focusFirst()) event.preventDefault();
-      } else if (event.key === 'Escape' && target instanceof HTMLInputElement && target.type === 'text' && this.filters.bar.element.contains(target)) {
+        if (this.filters.bar?.focusFirst()) event.preventDefault();
+      } else if (event.key === 'Escape' && target instanceof HTMLInputElement && target.type === 'text' && this.filters.bar?.element.contains(target)) {
         event.preventDefault();
         this.active?.view.focus?.();
       }
@@ -742,6 +756,9 @@ export class TraceVisualizerElement extends HTMLElement {
     this.pendingViewOptions = null;
     for (const cleanup of connected.cleanups) cleanup();
     this.leaveView();
+    this.leftForLoading = null;
+    this.loading = null;
+    this.prefetcher.cancel();
     this.filters.dispose();
     this.tooltip.hide();
   }
@@ -772,8 +789,9 @@ export class TraceVisualizerElement extends HTMLElement {
       this.tabsKey = key;
       this.tabs.set(resolved.tabs, wanted);
     }
-    const activeWasAsked = this.active?.definition.id === asked;
+    const activeWasAsked = (this.active?.definition.id ?? this.loading?.id) === asked;
     this.showView(wanted);
+    if (this.active !== null) this.prefetchViews();
     if (activeWasAsked && staleViewAttr) {
       if (wanted) this.setAttribute('view', wanted);
       else this.removeAttribute('view');
@@ -828,9 +846,17 @@ export class TraceVisualizerElement extends HTMLElement {
     if (this.connected === null) return;
     const definition = getView(id);
     if (definition === undefined || this.active?.definition.id === id) return;
+    this.filters.retryBar(); // a bar that failed to load gets another try when the page moves to another view
+    if (!isViewReady(definition)) {
+      this.loadViewThenShow(definition);
+      return;
+    }
 
-    const previous = this.active?.definition.id;
+    const previous = this.active?.definition.id ?? this.leftForLoading ?? undefined;
+    this.leftForLoading = null;
+    this.loading = null;
     this.leaveView();
+    this.surface.replaceChildren(); // a notice may be there, for a view that was still loading
 
     const view = definition.create();
     this.active = { definition, view };
@@ -847,12 +873,48 @@ export class TraceVisualizerElement extends HTMLElement {
     if (primary !== null && this.selectionWhenHidden.has(id) && this.selectionWhenHidden.get(id) !== primary) view.reveal?.(primary);
 
     this.renderStatus();
-    if (previous !== undefined) this.emit('view-changed', { view: id, previous });
+    if (previous !== undefined && previous !== id) this.emit('view-changed', { view: id, previous });
+    this.prefetchViews();
+  }
+
+  /**
+   * Make the surface say that a view is on its way (its tab is active, the previous view is gone), and show
+   * it when it has arrived, unless the page asked for another view meanwhile (a faster click wins). A view
+   * that cannot be loaded leaves the error in the surface; asking for it again tries again.
+   */
+  private loadViewThenShow(definition: ViewDefinition): void {
+    const id = definition.id;
+    this.leftForLoading = this.active?.definition.id ?? this.leftForLoading;
+    this.leaveView();
+    this.loading = definition;
+    // a span selected while the code is on its way is brought into view when the view arrives
+    if (!this.selectionWhenHidden.has(id)) this.selectionWhenHidden.set(id, this.shared.state.selection.primary);
+    this.surface.replaceChildren(createViewNotice({ kind: 'loading', text: 'Loading view…' }));
+    // the toolbar row keeps its place (legend and Mapping button; the view's own buttons come with it)
+    this.toolbar = createToolbar([], [this.legend, this.mappingButton.element]);
+    this.toolbarSlot.replaceChildren(this.toolbar.element);
+    this.tabs.setActive(id);
+    this.syncLegend();
+    const wanted = (): boolean => this.connected !== null && this.wantedView() === id;
+    ensureViewReady(definition).then(
+      () => {
+        if (wanted()) this.showView(id);
+      },
+      (error: unknown) => {
+        if (wanted() && this.active === null) this.surface.replaceChildren(createViewNotice({ kind: 'error', text: error instanceof Error ? error.message : `Could not load the ${definition.label} view` }));
+      },
+    );
+  }
+
+  /** Fetch the code of the other declared views when the browser is idle, so their tabs open at once. */
+  private prefetchViews(): void {
+    const views = this.resolvedViews().tabs.map((tab) => getView(tab.id));
+    this.prefetcher.prefetch(views.filter((view): view is ViewDefinition => view !== undefined));
   }
 
   /** The legend shows when the configuration asks for it and the active view has colours to explain. */
   private syncLegend(): void {
-    this.legend.hidden = !(this.config.showLegend === true && this.active?.definition.capabilities.legend === true);
+    this.legend.hidden = !(this.config.showLegend === true && (this.active?.definition ?? this.loading)?.capabilities.legend === true);
   }
 
   private showHover(hit: ViewHit | null): void {
@@ -1037,7 +1099,7 @@ export class TraceVisualizerElement extends HTMLElement {
     const indexed = data.index.spans.get(primary);
     if (indexed === undefined) return;
     this.live.textContent = `Selected ${indexed.span.name}`;
-    this.emit('span-selected', { span: indexed.span, spanId: primary, spanIds: [...selection.ids], view: this.active?.definition.id ?? '' });
+    this.emit('span-selected', { span: indexed.span, spanId: primary, spanIds: [...selection.ids], view: this.view });
   }
 
   private announceMatches(): void {
@@ -1053,6 +1115,9 @@ export class TraceVisualizerElement extends HTMLElement {
   private status(): Status | null {
     const { data, matched } = this.shared.state;
     if (this.filters.fetching) return { kind: 'loading', text: 'Loading traces...', spinner: true };
+    // a required filter can only be filled in with its bar: say that the bar is missing, before asking to fill it in.
+    // Otherwise the data stays visible and the bar's notice says it (see syncBarNotice)
+    if (this.filters.barError !== null && this.filters.model.requiredUnfilled()) return { kind: 'error', text: this.filters.barError };
     if (this.filters.model.requiredUnfilled()) return { kind: 'required', text: 'Fill in required fields to load traces' };
     if (data.phase === 'loading') return { kind: 'loading', text: 'Loading trace data...', spinner: true };
     if (data.phase === 'error') {
@@ -1065,7 +1130,23 @@ export class TraceVisualizerElement extends HTMLElement {
     return null;
   }
 
+  /** A line where the filter bar would be while its code is missing; the data and the local filters keep working. */
+  private syncBarNotice(): void {
+    const error = this.filters.barError;
+    if (error === null) {
+      this.barNotice?.remove();
+      this.barNotice = null;
+      return;
+    }
+    if (this.barNotice === null) {
+      this.barNotice = h('div', { class: styles.barNotice, role: 'alert' });
+      this.tabs.element.before(this.barNotice);
+    }
+    if (this.barNotice.textContent !== error) this.barNotice.textContent = error;
+  }
+
   private renderStatus(): void {
+    this.syncBarNotice();
     const status = this.status();
     const key = status === null ? '' : `${status.kind}|${status.text}|${status.detail ?? ''}`;
     if (key === this.statusKey) return;

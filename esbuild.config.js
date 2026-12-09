@@ -1,4 +1,7 @@
 import * as esbuild from 'esbuild';
+import { watch } from 'node:fs';
+import { chunkBuilds, chunkImports, mainStyleOptions } from './build/chunks.js';
+import { computeSharedApi, exposeSharedApi, useSharedApi } from './build/shared-api.js';
 import { makeVanillaExtractPlugins } from './build/vanilla-extract.js';
 
 const isWatchMode = process.argv.includes('--watch');
@@ -16,9 +19,6 @@ const watchPlugin = {
   },
 };
 
-// Every bundle that carries the element's styles builds them from this manifest.
-const styleOptions = { manifest: 'src/styles.ts' };
-
 const sharedOptions = {
   bundle: true,
   sourcemap: true,
@@ -28,44 +28,40 @@ const sharedOptions = {
 
 const watching = isWatchMode ? [watchPlugin] : [];
 
-// The mapping inference for `auto-mapping` is a file of its own (`log2trace-mapping.js`) that the element
-// imports on demand (`src/element/mapping-loader.ts`), so a page that never uses `auto-mapping` does not
-// download it. The element itself stays one file: `log2trace.min.js` copied alone still works, and only
-// `auto-mapping` needs the mapping file next to it. The plugin turns the element's dynamic import of
-// `mapping-chunk.ts` into an import of that file by a relative path, so loading the element from a CDN
-// as a module works too. The mapping file has its own copy of what it shares with the element (the
-// transform); that is what keeps the element one file.
-const mappingFile = (minify) => (minify ? 'log2trace-mapping.min.js' : 'log2trace-mapping.js');
-const mappingImport = (minify) => ({
-  name: 'mapping-chunk-import',
-  setup(build) {
-    build.onResolve({ filter: /mapping-chunk\.ts$/ }, (args) => (args.kind === 'dynamic-import' ? { path: `./${mappingFile(minify)}`, external: true } : undefined));
-  },
-});
+// Code that only some pages use is a file of its own next to the element (a chunk, see `build/chunks.js`),
+// imported on demand, so a page that never needs it does not download it: today the mapping inference for
+// `auto-mapping` (`log2trace-mapping.js`, loaded by `src/element/mapping-loader.ts`). The element itself
+// stays one file: `log2trace.min.js` copied alone still works, and only the features that use a chunk
+// need its file next to it. The plugin turns the element's dynamic import of a chunk's entry into an
+// import of that file by a relative path, so loading the element from a CDN as a module works too.
+// A chunk does not bundle the modules it shares with the element: it reads them at run time from a
+// registry that the element fills when it is evaluated (`build/shared-api.js` works out which names, and
+// the element and the chunks are built with that API, `shared.api` below).
+const shared = { api: undefined };
 const elementOptions = (minify) => ({
   ...sharedOptions,
   entryPoints: ['src/log2trace.ts'],
   minify,
   outfile: minify ? 'dist/log2trace.min.js' : 'dist/log2trace.js',
-  plugins: [mappingImport(minify), ...makeVanillaExtractPlugins(styleOptions), ...watching],
+  plugins: [chunkImports(minify), exposeSharedApi(shared), ...makeVanillaExtractPlugins(mainStyleOptions()), ...watching],
 });
-const mappingChunkOptions = (minify) => ({
+// A chunk that holds a view carries the CSS of that view: its plugins (from `build/chunks.js`) build the
+// style manifest in the chunk's own directory, and the element's own stylesheet leaves those files out.
+const chunkOptions = (minify) => chunkBuilds(minify, undefined, (chunk) => useSharedApi(shared, chunk)).map(({ plugins, ...chunk }) => ({
   ...sharedOptions,
-  entryPoints: ['src/element/mapping-chunk.ts'],
-  minify,
-  outfile: `dist/${mappingFile(minify)}`,
-  plugins: [...watching],
-});
+  ...chunk,
+  plugins: [...plugins, ...watching],
+}));
 
-// Four bundles, each in a dev and a minified flavour: the element (`log2trace`, registers
-// <trace-visualizer> and brings its styles), the element's mapping file (`log2trace-mapping`, which the
-// element loads for `auto-mapping`), the headless core (`core`, no DOM and no styles, so it gets no
+// The bundles, each in a dev and a minified flavour: the element (`log2trace`, registers
+// <trace-visualizer> and brings the styles that every view shares), its chunks (`log2trace-<name>`, from `build/chunks.js`; the
+// element loads them on demand), the headless core (`core`, no DOM and no styles, so it gets no
 // vanilla-extract plugins and loads in Node) and the headless mapping inference (`mapping`).
 const buildOptions = [
   elementOptions(true),
   elementOptions(false),
-  mappingChunkOptions(true),
-  mappingChunkOptions(false),
+  ...chunkOptions(true),
+  ...chunkOptions(false),
   {
     ...sharedOptions,
     entryPoints: ['src/core/index.ts'],
@@ -120,10 +116,46 @@ const disposeAll = () => Promise.all(contexts.map(context => context.dispose()))
 if (isWatchMode) {
   console.log('👀 Watching for changes...');
 
-  await Promise.all(contexts.map(context => context.watch()));
+  // A change in one file can change the API (a chunk imports one more name of a shared module), and
+  // then the element and every chunk must be built again, so esbuild's own watching, which rebuilds only
+  // the bundles that contain the changed file, is not enough. Instead one watcher on `src/` runs a round
+  // per burst of changes: work out the API again, then rebuild every bundle (esbuild's incremental
+  // contexts keep that cheap). A change that arrives during a round starts another one afterwards.
+  let running = false;
+  let again = false;
+  let timer;
+  const round = async () => {
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      do {
+        again = false;
+        try {
+          shared.api = await computeSharedApi();
+        } catch (error) {
+          // the rebuild below reports the source error itself; it runs with the last good API, or, if
+          // there has been none yet, with no sharing at all (each chunk bundles its own copies), and
+          // the next change tries again
+          console.error('✗ Shared API failed:', error.message);
+        }
+        await Promise.allSettled(contexts.map(context => context.rebuild()));
+      } while (again);
+    } finally {
+      running = false;
+    }
+  };
+  const watcher = watch('src', { recursive: true }, () => {
+    clearTimeout(timer);
+    timer = setTimeout(round, 50);
+  });
+  await round();
 
   const shutdown = async () => {
     console.log('\n✓ Stopping watch mode...');
+    watcher.close();
     await disposeAll();
     process.exit(0);
   };
@@ -131,6 +163,8 @@ if (isWatchMode) {
   process.on('SIGTERM', shutdown);
 } else {
   try {
+    // the API comes first: the element and the chunks are built with it
+    shared.api = await computeSharedApi();
     const results = await Promise.all(contexts.map(context => context.rebuild()));
     logBuildResults(results);
     await disposeAll();

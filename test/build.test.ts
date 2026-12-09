@@ -13,7 +13,8 @@ import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
-import { makeVanillaExtractPlugins } from '../build/vanilla-extract.js';
+import { CHUNKS, mainStyleOptions, styleOptionsFor } from '../build/chunks.js';
+import { makeVanillaExtractPlugins, ownedStyleFiles } from '../build/vanilla-extract.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const FIXTURES = join(ROOT, 'test', 'fixtures', 'build');
@@ -46,6 +47,8 @@ interface BundleOptions {
   readonly workingDirectory?: string;
   /** The `identifiers` option of the plugins, instead of the one `minify` implies. */
   readonly identifiers?: 'short' | 'debug';
+  /** The `exclude` option of the plugins: directories that other manifests own. */
+  readonly exclude?: readonly string[];
 }
 
 /**
@@ -57,12 +60,13 @@ async function bundle(
   manifest: string,
   minify: boolean,
   stylesheets: readonly string[] = [],
-  { workingDirectory = ROOT, identifiers }: BundleOptions = {},
+  { workingDirectory = ROOT, identifiers, exclude }: BundleOptions = {},
 ): Promise<Bundle> {
+  // A name may reach into another directory (`../shared`); the module is exported under a plain identifier.
   const entry = [
     "import css from 'virtual:component-css';",
     'export { css };',
-    ...stylesheets.map((name) => `export * as ${name} from './${name}.css.ts';`),
+    ...stylesheets.map((name) => `export * as ${identifier(name)} from './${name}.css.ts';`),
   ].join('\n');
   const result = await esbuild.build({
     stdin: { contents: entry, resolveDir: dirname(manifest), loader: 'ts' },
@@ -73,7 +77,7 @@ async function bundle(
     minify,
     logLevel: 'silent',
     absWorkingDir: workingDirectory,
-    plugins: makeVanillaExtractPlugins({ manifest, identifiers }),
+    plugins: makeVanillaExtractPlugins({ manifest, identifiers, exclude }),
   });
   const js = result.outputFiles.find((file) => file.path.endsWith('.js'))?.text;
   assert.ok(js !== undefined, 'the build emits a JS bundle');
@@ -82,6 +86,8 @@ async function bundle(
   const emittedCss = result.outputFiles.filter((file) => file.path.endsWith('.css')).map((file) => file.text);
   return { css: String(css), modules, js, emittedCss };
 }
+
+const identifier = (name: string): string => name.replace(/\W/g, '_');
 
 const bundles = new Map<string, Promise<Bundle>>();
 
@@ -198,8 +204,82 @@ test('a stylesheet the manifest does not import fails the build instead of losin
   });
 });
 
-test('src/styles.ts imports every stylesheet under src/', async () => {
+test('src/styles.ts imports every stylesheet under src/ that no chunk owns', async () => {
   // The build fails when a *.css.ts file below the manifest's directory is missing from it.
-  const { css } = await built(join(ROOT, 'src', 'styles.ts'), true);
+  const { css } = await bundle(join(ROOT, 'src', 'styles.ts'), true, [], { exclude: mainStyleOptions().exclude });
   assert.ok(css.length > 0);
+});
+
+// Several manifests: the main one at `split/styles.ts`, a chunk's below it at `split/lazy/styles.ts`.
+// The chunk's stylesheet names a class of a stylesheet the main manifest owns (`split/shared.css.ts`).
+const splitMain = join(FIXTURES, 'split', 'styles.ts');
+const splitLazy = join(FIXTURES, 'split', 'lazy', 'styles.ts');
+const splitBroken = join(FIXTURES, 'split', 'broken', 'styles.ts');
+const splitChunkDirectories = ['test/fixtures/build/split/lazy', 'test/fixtures/build/split/broken'];
+/** What `shared.css.ts` styles, which only the main manifest may carry. */
+const SHARED_RULE = /1234px/;
+
+interface SplitExports {
+  readonly shared?: { readonly shared: string };
+  readonly main?: { readonly main: string };
+  readonly lazy?: { readonly lazy: string };
+}
+
+for (const minify of [false, true]) {
+  const flavour = minify ? 'minified' : 'dev';
+
+  test(`${flavour}: a manifest leaves out the directories of the others and the CSS they own`, async () => {
+    const main = await bundle(splitMain, minify, ['shared', 'main'], { exclude: splitChunkDirectories });
+    const { shared, main: own } = main.modules as SplitExports;
+    assert.ok(shared !== undefined && own !== undefined);
+    assert.deepEqual(classSelectors(main.css), new Set([shared.shared, own.main]), 'the main CSS styles its own classes and nothing of the chunks');
+    assert.match(main.css, SHARED_RULE);
+
+    const lazy = await bundle(splitLazy, minify, ['../shared', 'lazy']);
+    const { ___shared: sharedInChunk, lazy: lazyInChunk } = lazy.modules as { ___shared?: SplitExports['shared'] } & SplitExports;
+    assert.ok(sharedInChunk !== undefined && lazyInChunk !== undefined);
+    // The chunk's JS names the shared class as the main bundle does, so its selector matches the main CSS's element.
+    assert.equal(sharedInChunk.shared, shared.shared, 'the same name for the shared class in both bundles');
+    assert.deepEqual(classSelectors(lazy.css), new Set([lazyInChunk.lazy, shared.shared]), 'the chunk CSS has its own rule and names the shared class');
+    assert.ok(lazy.css.includes(`.${shared.shared} .${lazyInChunk.lazy}`), 'the selector across the two manifests');
+    assert.doesNotMatch(lazy.css, SHARED_RULE, 'the rules of the shared stylesheet stay in the main CSS');
+    assert.deepEqual(lazy.emittedCss.map((text) => text.replace(/\/\*[\s\S]*?\*\//g, '').trim()).filter((text) => text !== ''), []);
+  });
+}
+
+test('a manifest owns every stylesheet below its directory that it does not exclude', async () => {
+  // Without the exclusion the main manifest is missing the chunks' stylesheets.
+  await assert.rejects(bundle(splitMain, true), (error: Error) => {
+    assert.match(error.message, /split[\\/]lazy[\\/]lazy\.css\.ts is not imported by .*split[\\/]styles\.ts/);
+    assert.match(error.message, /split[\\/]broken[\\/]listed\.css\.ts is not imported by/);
+    return true;
+  });
+  // Excluding only one directory leaves the other one's to import.
+  await assert.rejects(bundle(splitMain, true, [], { exclude: ['test/fixtures/build/split/lazy'] }), (error: Error) => {
+    assert.match(error.message, /broken[\\/]forgotten\.css\.ts is not imported by/);
+    assert.doesNotMatch(error.message, /lazy\.css\.ts/);
+    return true;
+  });
+  // An excluded directory is judged by its own manifest, which the build of the main one does not run.
+  assert.deepEqual(
+    ownedStyleFiles({ manifest: 'test/fixtures/build/split/styles.ts', exclude: splitChunkDirectories }).map((file) => file.slice(ROOT.length).replaceAll('\\', '/')).sort(),
+    ['test/fixtures/build/split/main.css.ts', 'test/fixtures/build/split/shared.css.ts'],
+  );
+});
+
+test("a chunk's manifest fails the build for an unimported stylesheet in its own directory", async () => {
+  await assert.rejects(bundle(splitBroken, true), (error: Error) => {
+    assert.match(error.message, /broken[\\/]forgotten\.css\.ts is not imported by .*broken[\\/]styles\.ts/);
+    assert.doesNotMatch(error.message, /listed\.css\.ts/);
+    return true;
+  });
+});
+
+test('every chunk manifest of the project imports all the stylesheets of its directory', async () => {
+  for (const chunk of CHUNKS) {
+    const options = styleOptionsFor(chunk);
+    if (options === undefined) continue;
+    const { css } = await bundle(join(ROOT, options.manifest), true, [], { exclude: options.exclude });
+    assert.ok(css.length > 0, `${chunk.name} has CSS`);
+  }
 });

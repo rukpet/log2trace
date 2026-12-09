@@ -28,6 +28,7 @@ import {
   boxName, boxesMatched, boxesOfSpans, describeBox, flameTree, layoutFlame, neighbour, spansOfBox,
   type FlameLayout, type FlameTree,
 } from './model.ts';
+import * as meta from './meta.ts';
 import * as styles from './view.css.ts';
 
 /** Height of a row, px. */
@@ -484,8 +485,8 @@ export class FlameView implements TraceView {
 
 /** The flame graph, as the element lists it. */
 export const flameDefinition: ViewDefinition = {
-  id: 'flame',
-  label: 'Flame graph',
-  capabilities: { legend: true },
+  id: meta.id,
+  label: meta.label,
+  capabilities: meta.capabilities,
   create: () => new FlameView(),
 };

@@ -99,7 +99,14 @@ export interface ViewDefinition {
     /** Show the span-kind legend in the toolbar. */
     readonly legend?: boolean;
   };
-  /** Instantiate a fresh, unmounted view instance. */
+  /**
+   * Fetch the view's code, for a view that is a file of its own. A view with `load` is not ready until
+   * the promise has resolved: its {@link ViewDefinition.create} throws a clear `Error` before that. Calling
+   * it again after it resolved is cheap, and a failed load may be retried. A view without `load` (every
+   * view registered with {@link registerView} by a page, unless it brings one) is ready at once.
+   */
+  load?(): Promise<void>;
+  /** Instantiate a fresh, unmounted view instance. A view with {@link ViewDefinition.load} throws until `load()` has resolved. */
   create(): TraceView;
 }
 

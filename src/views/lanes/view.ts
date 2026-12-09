@@ -34,6 +34,7 @@ import { LanesDirty, type Cursor, type HoverInfo, type LanesInput } from './mode
 import { mountDomPainter } from './paint/dom-mount.ts';
 import type { LanesPainter, PainterStats } from './paint/dom.ts';
 import { readLanesSettings } from './settings.ts';
+import * as meta from './meta.ts';
 import * as styles from './view.css.ts';
 
 /** Maps the keys of the input kit to the `KeyboardEvent.key` values the reducer knows. */
@@ -358,8 +359,8 @@ export class LanesView implements TraceView {
 
 /** The lanes view, as the element lists it. */
 export const lanesDefinition: ViewDefinition = {
-  id: 'lanes',
-  label: 'Lanes',
-  capabilities: { legend: true },
+  id: meta.id,
+  label: meta.label,
+  capabilities: meta.capabilities,
   create: () => new LanesView(),
 };

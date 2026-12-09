@@ -50,12 +50,9 @@ jobs:
           cp demo/site/perf-gen.js _site/perf-gen.js
           cp -r demo/site/data _site/data
           cp demo/site/favicon.svg _site/favicon.svg
-          cp dist/log2trace.min.js _site/dist/log2trace.min.js
-          cp dist/log2trace.min.js.map _site/dist/log2trace.min.js.map
-          cp dist/log2trace.js _site/dist/log2trace.js
-          cp dist/log2trace.js.map _site/dist/log2trace.js.map
-          cp dist/log2trace-mapping.min.js dist/log2trace-mapping.min.js.map _site/dist/
-          cp dist/log2trace-mapping.js dist/log2trace-mapping.js.map _site/dist/
+          # The element and every chunk it loads on demand (log2trace-<name>.js), with their source maps;
+          # core*.js and mapping*.js are not named log2trace*, so they stay out.
+          cp dist/log2trace*.js dist/log2trace*.js.map _site/dist/
           cp -r docs _site/api
 
       - name: Upload Pages artifact

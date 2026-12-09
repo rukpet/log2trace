@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { CHUNKS, chunkFile } from './chunks.js';
 
 /**
  * @typedef {{ generatedLine: number, generatedColumn: number, source: string | null, originalLine: number | null, originalColumn: number | null }} MappingEntry
@@ -747,7 +748,8 @@ function main() {
     if (opts.runE2E && fs.existsSync(e2eDir)) {
       /** @type {Map<string, SourceMapIndex>} */
       const bundleConsumers = new Map();
-      for (const name of ['log2trace.js', 'log2trace.min.js', 'log2trace-mapping.js', 'log2trace-mapping.min.js']) {
+      const bundleNames = ['log2trace.js', 'log2trace.min.js', ...CHUNKS.flatMap((chunk) => [chunkFile(chunk, false), chunkFile(chunk, true)])];
+      for (const name of bundleNames) {
         const mapPath = path.join(DIST_DIR, `${name}.map`);
         if (fs.existsSync(mapPath)) {
           const rawMap = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
