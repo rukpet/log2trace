@@ -49,6 +49,8 @@ interface Rig {
   readonly calls: Array<{ url: string | undefined; params: Record<string, string | string[]> }>;
   statusChanges: number;
   callback: FetchCallback | null;
+  /** The timers the controller started, in order; `stopped` once it stopped one. */
+  readonly timers: Array<{ ms: number; run: () => void; stopped: boolean }>;
 }
 
 /** A loader that has the mapping code at once (the element's own would import the chunk, which takes a real wait). */
@@ -63,7 +65,7 @@ function rig(config: TraceVisualizerConfig, mapping?: MappingState, mappingLoade
   const payload = readDemoJson('data/checkout-trace.json') as TraceData;
   const r = {
     store, config, events: [] as Rig['events'], calls: [] as Rig['calls'], statusChanges: 0, loads: 0,
-    callback: null as FetchCallback | null,
+    callback: null as FetchCallback | null, timers: [] as Rig['timers'],
   } as Rig;
   r.callback = async (url, params) => {
     r.calls.push({ url, params });
@@ -84,6 +86,13 @@ function rig(config: TraceVisualizerConfig, mapping?: MappingState, mappingLoade
       barReady: (ready) => {
         ready.hosted = true;
       },
+      setTimer: (run, ms) => {
+        const timer = { ms, run, stopped: false };
+        r.timers.push(timer);
+        return () => {
+          timer.stopped = true;
+        };
+      },
     },
     () => {
       r.loads++;
@@ -103,6 +112,16 @@ function rig(config: TraceVisualizerConfig, mapping?: MappingState, mappingLoade
 
 const user = (r: Rig, field: string, source: FilterSource, value: FilterValue): void => r.bar.events.onChange(field, source, value);
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+/** The timers still waiting: started, and neither run nor stopped. */
+const waiting = (r: Rig): Rig['timers'] => r.timers.filter((timer) => !timer.stopped);
+/** Run the one waiting timer, as if its time had come, and let what it started settle. */
+const fireTimer = async (r: Rig): Promise<void> => {
+  const [timer, ...more] = waiting(r);
+  assert.ok(timer !== undefined && more.length === 0, 'one timer waits');
+  timer.stopped = true;
+  timer.run();
+  await settle();
+};
 /** Configure, and let the bar's code arrive. */
 const configure = async (r: Rig): Promise<void> => {
   r.controller.configure();
@@ -582,4 +601,58 @@ test('with the filters gone the bar stays, drawn from an empty model', async () 
   assert.equal(r.controller.bar, bar);
   assert.equal(r.loads, 1);
   assert.equal(r.controller.model.configs.length, 0);
+});
+
+test('a bar that cannot be loaded is tried again on its own, waiting longer after each failure, until it loads', async () => {
+  let attempts = 0;
+  const r = rig({ filterConfigs: [filter({ field: 'spanName', type: 'text', source: 'local' })] }, undefined, undefined, () =>
+    ++attempts <= 6 ? Promise.reject(new Error('offline')) : Promise.resolve((events) => new FakeBar(events)));
+  await configure(r);
+  assert.equal(r.controller.barError, 'offline');
+  for (let failures = 1; failures <= 6; failures++) {
+    assert.equal(r.loads, failures);
+    assert.equal(waiting(r)[0]?.ms, [1_000, 2_000, 5_000, 10_000, 30_000, 30_000][failures - 1], `the wait after ${failures} failures`);
+    await fireTimer(r);
+  }
+  assert.equal(r.loads, 7);
+  assert.notEqual(r.controller.bar, null);
+  assert.equal(r.controller.barError, null);
+  assert.deepEqual(waiting(r), [], 'nothing more is tried');
+});
+
+test('a try from new data while a retry waits does not start a second timer, and success stops the waiting one', async () => {
+  let attempts = 0;
+  const r = rig({ filterConfigs: [filter({ field: 'spanName', type: 'text', source: 'local' })] }, undefined, undefined, () =>
+    ++attempts <= 2 ? Promise.reject(new Error('offline')) : Promise.resolve((events) => new FakeBar(events)));
+  await configure(r);
+  r.controller.refresh(); // fails again
+  await settle();
+  assert.equal(r.loads, 2);
+  assert.equal(waiting(r).length, 1, 'still one timer');
+  r.controller.retryBar(); // succeeds
+  await settle();
+  assert.notEqual(r.controller.bar, null);
+  assert.deepEqual(waiting(r), [], 'the waiting timer was stopped');
+
+  // a later failure starts from the shortest wait again
+  const again = rig({ filterConfigs: [filter({ field: 'spanName', type: 'text', source: 'local' })] }, undefined, undefined, () => Promise.reject(new Error('offline')));
+  await configure(again);
+  await fireTimer(again);
+  assert.equal(waiting(again)[0]?.ms, 2_000);
+});
+
+test('the automatic retry stops when the filters are gone or the controller is disposed', async () => {
+  const failing = (): Promise<never> => Promise.reject(new Error('offline'));
+  const removed = rig({ filterConfigs: [filter({ field: 'spanName', type: 'text', source: 'local' })] }, undefined, undefined, failing);
+  await configure(removed);
+  assert.equal(waiting(removed).length, 1);
+  Object.assign(removed, { config: {} });
+  await configure(removed);
+  assert.deepEqual(waiting(removed), []);
+
+  const disposed = rig({ filterConfigs: [filter({ field: 'spanName', type: 'text', source: 'local' })] }, undefined, undefined, failing);
+  await configure(disposed);
+  disposed.controller.dispose();
+  assert.deepEqual(waiting(disposed), []);
+  assert.equal(disposed.loads, 1);
 });

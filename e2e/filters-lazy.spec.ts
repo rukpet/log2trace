@@ -110,6 +110,28 @@ for (const bundle of ['dev', 'min'] as const) {
       await expect(viz.locator('[role="status"][aria-live="polite"]')).toHaveText('1 of 5 spans match');
     });
 
+    test('a page that waits for a required filter tries the file again on its own, and the bar appears once the file is reachable', async ({ page, harness }) => {
+      harness.allowConsoleErrors();
+      const requested = watchFiltersChunk(page);
+      let failing = true;
+      await page.route('**/log2trace-filters*.js', async (route) => {
+        if (failing) await route.abort();
+        else await route.continue();
+      });
+      await harness.openBlank({ bundle });
+      // one view and no data until the filter is filled in: no data change and no tab click can bring the bar back
+      const viz = await harness.mount({
+        attrs: { height: '480' },
+        children: [{ tag: 'trace-filter', attrs: { field: 'service', label: 'Service', type: 'text', source: 'external', required: '' } }],
+      });
+      await expect(status(viz)).toContainText('Could not load the filter bar code');
+      await expect.poll(() => requested.length, { timeout: 5_000 }).toBeGreaterThan(1); // tried again, still failing
+
+      failing = false;
+      await expect(viz.locator('[data-filter-field="service"]')).toBeVisible({ timeout: 10_000 });
+      await expect(status(viz)).toContainText('Fill in required fields to load traces');
+    });
+
     test('a page whose data never changes tries the file again when another view is opened', async ({ page, harness }) => {
       harness.allowConsoleErrors();
       const requested = watchFiltersChunk(page);
@@ -125,11 +147,11 @@ for (const bundle of ['dev', 'min'] as const) {
         traceData: SAMPLE_TRACE,
       });
       await expect(viz.locator('[role="alert"]')).toContainText('Could not load the filter bar code');
-      expect(requested).toHaveLength(1);
 
       const tabs = viz.locator('[part="tabs"]');
+      const before = requested.length; // the automatic retry may have tried once more already
       await tabs.getByRole('tab', { name: 'Flame graph' }).click(); // still failing: one more try, one more error
-      await expect.poll(() => requested.length).toBe(2);
+      await expect.poll(() => requested.length, { timeout: 500 }).toBeGreaterThan(before); // sooner than the next automatic try
       await expect(viz.locator('[role="alert"]')).toContainText('Could not load the filter bar code');
 
       failing = false;

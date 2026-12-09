@@ -52,7 +52,22 @@ export interface FilterHost<B extends FilterBarLike = FilterBarLike> {
   readonly mapping?: MappingState;
   /** Where the mapping code comes from when an answer needs inference; the element's own loader by default. */
   readonly mappingLoader?: MappingLoader;
+  /** Starts a timer and gives the function that stops it; `setTimeout` by default (a test passes its own). */
+  readonly setTimer?: (run: () => void, ms: number) => () => void;
 }
+
+/**
+ * How long to wait before the bar's code is tried again on its own after a failure: longer after each
+ * failure in a row, then every 30 s for as long as it keeps failing. A page that waits for a required
+ * filter has no other way back once the file is reachable again: its data does not change and it may
+ * have no other view to open.
+ */
+const BAR_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
+
+const startTimer = (run: () => void, ms: number): (() => void) => {
+  const id = setTimeout(run, ms);
+  return () => clearTimeout(id);
+};
 
 /** The controller of one element's filters. */
 export class FilterController<B extends FilterBarLike = FilterBarLike> {
@@ -65,13 +80,18 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
   private barPending = false;
   /** Counts disposals: a bar that arrives after one is not wanted any more. */
   private barEpoch = 0;
+  /** Stops the timer of the next automatic try of the bar's code, while one is waiting. */
+  private stopRetry: (() => void) | null = null;
+  /** How many tries of the bar's code in a row failed: the next automatic try waits longer. */
+  private failuresInARow = 0;
   private isFetching = false;
   private fetchToken = 0;
 
   /**
    * @param host - The element.
    * @param loadBar - Loads the bar's code and gives the function that makes the bar from the handlers it must call.
-   *   Called when the configuration has filters; a rejection is shown as {@link barError} and tried again later.
+   *   Called when the configuration has filters; a rejection is shown as {@link barError} and tried again on its
+   *   own (after 1 s, then longer), and also when the data changes or another view opens.
    */
   constructor(host: FilterHost<B>, loadBar: () => Promise<(events: FilterBarEvents) => B>) {
     this.host = host;
@@ -100,7 +120,11 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
   /** The configuration changed: take the filter configs, ask for the bar if there are any, and draw them. */
   configure(): void {
     this.model.configure(this.host.config().filterConfigs ?? []);
-    if (this.model.configs.length === 0) this.setFailure(null); // nothing to draw: the bar's failure is of no interest any more
+    if (this.model.configs.length === 0) {
+      // nothing to draw: the bar's failure is of no interest any more, and nothing is tried again
+      this.setFailure(null);
+      this.cancelRetry();
+    }
     this.requestBar();
     this.refresh();
     this.host.statusChanged();
@@ -139,6 +163,7 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
         this.current = bar;
         bar.update(this.model, this.host.config().autoFetch !== false);
         this.host.barReady?.(bar);
+        this.cancelRetry();
         this.setFailure(null);
       },
       (error: unknown) => {
@@ -146,8 +171,26 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
         this.barPending = false;
         if (this.model.configs.length === 0) return; // the filters were removed while the code was on its way: nobody waits for the bar
         this.setFailure(error instanceof Error ? error.message : 'Could not load the filter bar');
+        this.scheduleRetry();
       },
     );
+  }
+
+  /** Try the bar's code again after a while, unless a try is already waiting. */
+  private scheduleRetry(): void {
+    if (this.stopRetry !== null) return;
+    const delay = BAR_RETRY_MS[Math.min(this.failuresInARow, BAR_RETRY_MS.length - 1)];
+    this.failuresInARow++;
+    this.stopRetry = (this.host.setTimer ?? startTimer)(() => {
+      this.stopRetry = null;
+      this.retryBar();
+    }, delay);
+  }
+
+  private cancelRetry(): void {
+    this.stopRetry?.();
+    this.stopRetry = null;
+    this.failuresInARow = 0;
   }
 
   private setFailure(message: string | null): void {
@@ -232,6 +275,7 @@ export class FilterController<B extends FilterBarLike = FilterBarLike> {
     this.fetchToken++;
     this.barEpoch++;
     this.barPending = false;
+    this.cancelRetry();
     this.current?.dispose();
   }
 }
