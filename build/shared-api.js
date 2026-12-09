@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import * as esbuild from 'esbuild';
-import { CHUNKS, chunkFile, chunkImports } from './chunks.js';
+import { CARRIED_FOR_CHUNKS, CHUNKS, chunkFile, chunkImports } from './chunks.js';
 
 /**
  * The code a chunk takes from the element at run time instead of carrying a copy of it.
@@ -13,7 +13,8 @@ import { CHUNKS, chunkFile, chunkImports } from './chunks.js';
  *
  * Solution, four steps (the element still imports nothing statically, and works alone):
  *  1. The shared set: the modules of `src/` (not stylesheets, not `src/element/`) that the element's own
- *     bundle contains. A chunk may take any of them from the element.
+ *     bundle contains, and the few it carries for the chunks (`CARRIED_FOR_CHUNKS` in `build/chunks.js`).
+ *     A chunk may take any of them from the element.
  *  2. The names pass: each chunk is built once with every import of a shared module left external, and
  *     the names it imports are read from the output. All chunks together give {@link SharedApi}: the
  *     modules and names the element must expose.
@@ -108,11 +109,20 @@ function resolveShared(name, root, shared, handle) {
  * from it, and `own`, those of `src/element/`, which no chunk may bundle a copy of (they hold the
  * element's state, and a second copy would not share it).
  *
+ * The modules in `carried` are shared too, although the element does not use them: the registry then
+ * brings into the element what the chunks take from them.
+ *
  * @param {string} root
  * @param {readonly import('./chunks.js').Chunk[]} chunks
+ * @param {readonly string[]} carried
  * @returns {Promise<{ shared: string[], own: string[] }>}
  */
-async function sharedModules(root, chunks) {
+async function sharedModules(root, chunks, carried) {
+  for (const module of carried) {
+    if (!module.startsWith('src/') || module.startsWith('src/element/') || !module.endsWith('.ts') || module.endsWith('.css.ts') || !existsSync(resolve(root, module))) {
+      throw new Error(`${module} cannot be carried for the chunks: it must be an existing module of src/, not a stylesheet and not in src/element/`);
+    }
+  }
   const result = await esbuild.build({ ...probeOptions(root), entryPoints: [ENTRY], plugins: [chunkImports(false, chunks), externalStyles()] });
   const [output] = Object.values(result.metafile.outputs);
   // A module that the build parsed but tree-shook away completely is not in the element, and sharing it would put it there
@@ -121,7 +131,8 @@ async function sharedModules(root, chunks) {
     .map(([file]) => file.replaceAll('\\', '/'))
     .filter((file) => file !== ENTRY && file.startsWith('src/') && file.endsWith('.ts') && !file.endsWith('.css.ts') && !file.endsWith('.d.ts'))
     .sort();
-  return { shared: code.filter((file) => !file.startsWith('src/element/')), own: code.filter((file) => file.startsWith('src/element/')) };
+  const shared = new Set([...code.filter((file) => !file.startsWith('src/element/')), ...carried]);
+  return { shared: [...shared].sort(), own: code.filter((file) => file.startsWith('src/element/')) };
 }
 
 /**
@@ -220,11 +231,11 @@ async function namesOfClause(root, module, isExport, clause) {
  * Works out the shared API (steps 1 and 2). The module set does not depend on minification, so one result
  * serves both flavours of the bundles.
  *
- * @param {{ root?: string, chunks?: readonly import('./chunks.js').Chunk[] }} [options]
+ * @param {{ root?: string, chunks?: readonly import('./chunks.js').Chunk[], carried?: readonly string[] }} [options] - `carried`: modules the element carries for the chunks although it does not use them (`CARRIED_FOR_CHUNKS`).
  * @returns {Promise<SharedApi>}
  */
-export async function computeSharedApi({ root = process.cwd(), chunks = CHUNKS } = {}) {
-  const { shared, own } = await sharedModules(root, chunks);
+export async function computeSharedApi({ root = process.cwd(), chunks = CHUNKS, carried = CARRIED_FOR_CHUNKS } = {}) {
+  const { shared, own } = await sharedModules(root, chunks, carried);
   const sharedSet = new Set(shared);
   const ownSet = new Set(own);
   const perChunk = await Promise.all(chunks.map((chunk) => usedNames(root, chunk, sharedSet, ownSet)));

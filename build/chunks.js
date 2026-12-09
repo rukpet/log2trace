@@ -39,6 +39,21 @@ export const CHUNKS = [
   { name: 'filters', entry: 'src/shell/filter/chunk.ts', styles: 'src/shell/filter/styles.ts' },
 ];
 
+/**
+ * Modules the element carries although it does not use them itself, because several chunks do: the
+ * chunks take them from the element (`build/shared-api.js`) instead of each bundling a copy. Each costs
+ * a page that uses no chunk a little, so a module belongs here only when more than one chunk needs it;
+ * `test/element-bundle.test.ts` fails when a module is in two chunks and not listed.
+ */
+export const CARRIED_FOR_CHUNKS = [
+  // adds a chunk's CSS to the element's shadow root: every view chunk and the filter bar
+  'src/kit/styles.ts',
+  // the peers of a span (lanes, service, sequence)
+  'src/core/peers.ts',
+  // self time of spans (lanes, service, stats)
+  'src/core/self-time.ts',
+];
+
 /** The style manifest of the element itself. */
 export const MAIN_STYLES = 'src/styles.ts';
 

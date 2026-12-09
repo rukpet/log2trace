@@ -27,7 +27,7 @@ const run = (result: esbuild.BuildResult): Promise<Record<string, unknown>> =>
   import(`data:text/javascript;base64,${Buffer.from(`${result.outputFiles?.[0].text}\n//# run ${runs++}`).toString('base64')}`) as Promise<Record<string, unknown>>;
 
 test('the API lists the names each chunk takes from the modules of the element, whatever the import form', async () => {
-  const api = await computeSharedApi({ root: ROOT, chunks: [FORMS] });
+  const api = await computeSharedApi({ root: ROOT, chunks: [FORMS], carried: [] });
   // `chunk-only.ts` is in no bundle of the element, so it is not shared; `effect.ts` is only imported for its effect; `element/` is the element's own
   assert.deepEqual(api.shared, ['src/counter.ts', 'src/effect.ts', 'src/lib.ts', 'src/ns.ts']);
   assert.deepEqual(api.modules, [
@@ -36,13 +36,13 @@ test('the API lists the names each chunk takes from the modules of the element, 
   ]);
   assert.deepEqual(api.used, { forms: { 'src/lib.ts': ['alpha', 'beta', 'default'], 'src/ns.ts': ['one', 'two'] } });
   assert.match(api.key, /^log2trace-ui\/shared@[0-9a-f]{8}$/);
-  assert.deepEqual(await computeSharedApi({ root: ROOT, chunks: [FORMS] }), api, 'the same sources give the same API and key');
-  const none = await computeSharedApi({ root: ROOT, chunks: [] });
+  assert.deepEqual(await computeSharedApi({ root: ROOT, chunks: [FORMS], carried: [] }), api, 'the same sources give the same API and key');
+  const none = await computeSharedApi({ root: ROOT, chunks: [], carried: [] });
   assert.notEqual(none.key, api.key, 'the key depends on the API');
 });
 
 test('a built chunk runs on the registry of the element and has no copy of the shared modules', async () => {
-  const api = await computeSharedApi({ root: ROOT, chunks: [FORMS] });
+  const api = await computeSharedApi({ root: ROOT, chunks: [FORMS], carried: [] });
   const holder = { api };
   const [options] = chunkBuilds(false, [FORMS], (chunk) => useSharedApi(holder, chunk));
   const chunk = await esbuild.build({ ...common, metafile: true, entryPoints: options.entryPoints, outfile: 'out/forms.js', plugins: options.plugins });
@@ -69,11 +69,23 @@ test('a built chunk runs on the registry of the element and has no copy of the s
 });
 
 test('a chunk that re-exports a shared module with export *, or imports one dynamically, fails the build', async () => {
-  await assert.rejects(computeSharedApi({ root: ROOT, chunks: [REEXPORT] }), /Unhandled re-export of src\/lib\.ts/);
-  await assert.rejects(computeSharedApi({ root: ROOT, chunks: [LAZY] }), /can only be imported with an import statement/);
+  await assert.rejects(computeSharedApi({ root: ROOT, chunks: [REEXPORT], carried: [] }), /Unhandled re-export of src\/lib\.ts/);
+  await assert.rejects(computeSharedApi({ root: ROOT, chunks: [LAZY], carried: [] }), /can only be imported with an import statement/);
 });
 
 test("a chunk that takes a variable from the element, or bundles a copy of the element's own module, fails the build", async () => {
-  await assert.rejects(computeSharedApi({ root: ROOT, chunks: [COUNTING] }), /src\/counter\.ts exports a variable/);
-  await assert.rejects(computeSharedApi({ root: ROOT, chunks: [STATEFUL] }), /bundles a copy of the element's own src\/element\/state\.ts/);
+  await assert.rejects(computeSharedApi({ root: ROOT, chunks: [COUNTING], carried: [] }), /src\/counter\.ts exports a variable/);
+  await assert.rejects(computeSharedApi({ root: ROOT, chunks: [STATEFUL], carried: [] }), /bundles a copy of the element's own src\/element\/state\.ts/);
+});
+
+test('a module the element carries for the chunks is shared although the element does not use it', async () => {
+  const api = await computeSharedApi({ root: ROOT, chunks: [FORMS], carried: ['src/chunk-only.ts'] });
+  assert.ok(api.shared.includes('src/chunk-only.ts'));
+  assert.deepEqual(api.used.forms['src/chunk-only.ts'], ['own']);
+  const [options] = chunkBuilds(false, [FORMS], (chunk) => useSharedApi({ api }, chunk));
+  const chunk = await esbuild.build({ ...common, entryPoints: options.entryPoints, outfile: 'out/forms.js', plugins: options.plugins });
+  assert.doesNotMatch(chunk.outputFiles[0].text, /own = "own"/, 'the chunk takes it from the element');
+  for (const carried of ['src/element/state.ts', 'src/missing.ts', 'lib/outside.ts']) {
+    await assert.rejects(computeSharedApi({ root: ROOT, chunks: [FORMS], carried: [carried] }), /cannot be carried for the chunks/);
+  }
 });

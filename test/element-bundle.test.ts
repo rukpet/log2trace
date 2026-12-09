@@ -21,7 +21,7 @@ import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
-import { CHUNKS, chunkBuilds, chunkFile, chunkImports, chunkStylePlugins, mainStyleOptions, styleOptionsFor } from '../build/chunks.js';
+import { CARRIED_FOR_CHUNKS, CHUNKS, chunkBuilds, chunkFile, chunkImports, chunkStylePlugins, mainStyleOptions, styleOptionsFor } from '../build/chunks.js';
 import { computeSharedApi, exposeSharedApi, useSharedApi } from '../build/shared-api.js';
 import { makeVanillaExtractPlugins, ownedStyleFiles } from '../build/vanilla-extract.js';
 
@@ -330,15 +330,26 @@ test('no code is both in the element and in a chunk, and every chunk is still on
   }
 });
 
-test('exposing the shared code brings no module into the element that it did not have', async () => {
-  // what a chunk takes from the element must already be there: sharing must not move the chunk's code into every page
+test('exposing the shared code brings into the element only the modules it carries for the chunks', async () => {
+  // what a chunk takes from the element must already be there, or be listed on purpose: sharing must not move a chunk's code into every page by accident
   const alone = await esbuild.build({
     ...common,
     entryPoints: ['src/log2trace.ts'],
     outfile: 'out/log2trace.js',
     plugins: [chunkImports(false), exposeSharedApi({ api: undefined }), ...makeVanillaExtractPlugins(mainStyleOptions())],
   });
-  assert.deepEqual(codeModules(jsOutput(element.metafile)), codeModules(jsOutput(alone.metafile)));
+  const before = codeModules(jsOutput(alone.metafile));
+  assert.deepEqual(CARRIED_FOR_CHUNKS.filter((module) => before.includes(module)), [], 'a carried module is one the element does not use itself');
+  assert.deepEqual(codeModules(jsOutput(element.metafile)), [...before, ...CARRIED_FOR_CHUNKS].sort());
+});
+
+test('no code is in more than one chunk: a module several chunks need is carried by the element', () => {
+  const owners = new Map<string, string[]>();
+  for (const [entry, result] of allChunks) {
+    for (const file of codeModules(jsOutput(result.metafile))) owners.set(file, [...(owners.get(file) ?? []), entry.name]);
+  }
+  const repeated = [...owners].filter(([, names]) => names.length > 1).map(([file, names]) => `${file} (${names.join(', ')})`);
+  assert.deepEqual(repeated, [], 'add each to CARRIED_FOR_CHUNKS in build/chunks.js, or keep it in one chunk');
 });
 
 test('the element holds the modules the chunks share, the frame scheduler among them', () => {
