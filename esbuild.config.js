@@ -1,4 +1,5 @@
 import * as esbuild from 'esbuild';
+import { chunkBuilds, chunkImports, mainStyleOptions } from './build/chunks.js';
 import { makeVanillaExtractPlugins } from './build/vanilla-extract.js';
 
 const isWatchMode = process.argv.includes('--watch');
@@ -16,9 +17,6 @@ const watchPlugin = {
   },
 };
 
-// Every bundle that carries the element's styles builds them from this manifest.
-const styleOptions = { manifest: 'src/styles.ts' };
-
 const sharedOptions = {
   bundle: true,
   sourcemap: true,
@@ -28,44 +26,37 @@ const sharedOptions = {
 
 const watching = isWatchMode ? [watchPlugin] : [];
 
-// The mapping inference for `auto-mapping` is a file of its own (`log2trace-mapping.js`) that the element
-// imports on demand (`src/element/mapping-loader.ts`), so a page that never uses `auto-mapping` does not
-// download it. The element itself stays one file: `log2trace.min.js` copied alone still works, and only
-// `auto-mapping` needs the mapping file next to it. The plugin turns the element's dynamic import of
-// `mapping-chunk.ts` into an import of that file by a relative path, so loading the element from a CDN
-// as a module works too. The mapping file has its own copy of what it shares with the element (the
-// transform); that is what keeps the element one file.
-const mappingFile = (minify) => (minify ? 'log2trace-mapping.min.js' : 'log2trace-mapping.js');
-const mappingImport = (minify) => ({
-  name: 'mapping-chunk-import',
-  setup(build) {
-    build.onResolve({ filter: /mapping-chunk\.ts$/ }, (args) => (args.kind === 'dynamic-import' ? { path: `./${mappingFile(minify)}`, external: true } : undefined));
-  },
-});
+// Code that only some pages use is a file of its own next to the element (a chunk, see `build/chunks.js`),
+// imported on demand, so a page that never needs it does not download it: today the mapping inference for
+// `auto-mapping` (`log2trace-mapping.js`, loaded by `src/element/mapping-loader.ts`). The element itself
+// stays one file: `log2trace.min.js` copied alone still works, and only the features that use a chunk
+// need its file next to it. The plugin turns the element's dynamic import of a chunk's entry into an
+// import of that file by a relative path, so loading the element from a CDN as a module works too. A
+// chunk has its own copy of what it shares with the element; that is what keeps the element one file.
 const elementOptions = (minify) => ({
   ...sharedOptions,
   entryPoints: ['src/log2trace.ts'],
   minify,
   outfile: minify ? 'dist/log2trace.min.js' : 'dist/log2trace.js',
-  plugins: [mappingImport(minify), ...makeVanillaExtractPlugins(styleOptions), ...watching],
+  plugins: [chunkImports(minify), ...makeVanillaExtractPlugins(mainStyleOptions()), ...watching],
 });
-const mappingChunkOptions = (minify) => ({
+// A chunk that holds a view carries the CSS of that view: its plugins (from `build/chunks.js`) build the
+// style manifest in the chunk's own directory, and the element's own stylesheet leaves those files out.
+const chunkOptions = (minify) => chunkBuilds(minify).map(({ plugins, ...chunk }) => ({
   ...sharedOptions,
-  entryPoints: ['src/element/mapping-chunk.ts'],
-  minify,
-  outfile: `dist/${mappingFile(minify)}`,
-  plugins: [...watching],
-});
+  ...chunk,
+  plugins: [...plugins, ...watching],
+}));
 
-// Four bundles, each in a dev and a minified flavour: the element (`log2trace`, registers
-// <trace-visualizer> and brings its styles), the element's mapping file (`log2trace-mapping`, which the
-// element loads for `auto-mapping`), the headless core (`core`, no DOM and no styles, so it gets no
+// The bundles, each in a dev and a minified flavour: the element (`log2trace`, registers
+// <trace-visualizer> and brings the styles that every view shares), its chunks (`log2trace-<name>`, from `build/chunks.js`; the
+// element loads them on demand), the headless core (`core`, no DOM and no styles, so it gets no
 // vanilla-extract plugins and loads in Node) and the headless mapping inference (`mapping`).
 const buildOptions = [
   elementOptions(true),
   elementOptions(false),
-  mappingChunkOptions(true),
-  mappingChunkOptions(false),
+  ...chunkOptions(true),
+  ...chunkOptions(false),
   {
     ...sharedOptions,
     entryPoints: ['src/core/index.ts'],

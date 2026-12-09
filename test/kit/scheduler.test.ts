@@ -625,3 +625,11 @@ test('the shared scheduler is one object and requests the page\'s single animati
     }
   }
 });
+
+test('a second copy of the module, as a lazy chunk carries one, gets the same shared scheduler', async () => {
+  // A query string makes the loader evaluate the file again: a separate module instance with its own variables.
+  const copyUrl = new URL('../../src/kit/scheduler.ts?copy=2', import.meta.url).href;
+  const copy = (await import(copyUrl)) as typeof import('../../src/kit/scheduler.ts');
+  assert.notEqual(copy.createFrameScheduler, createFrameScheduler, 'it is a second instance of the module');
+  assert.equal(copy.getFrameScheduler(), getFrameScheduler(), 'one frame loop for every copy');
+});

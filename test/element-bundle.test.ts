@@ -1,38 +1,51 @@
 /**
- * The element's bundle keeps the mapping inference out of what a page loads at once: it is a file of
- * its own that the element imports on demand, so pages that never use `auto-mapping` do not download
- * it. The element stays one file: it imports nothing else statically.
+ * The element's bundle keeps what only some pages use out of what a page loads at once: the mapping
+ * inference, every view but the waterfall and the filter bar are files of their own that the element imports on
+ * demand, so pages that use none of `auto-mapping`, the other views and filters do not download them. The element stays
+ * one file: it imports nothing else statically.
  *
- * Builds the element and the mapping file the way `esbuild.config.js` does and reads the metafiles.
+ * The CSS of a lazy view, and of the filter bar, is in its file too: the element's stylesheet holds what is
+ * shared, and each chunk holds its own, which it adopts when the view mounts or the bar is created.
+ *
+ * Builds the element and the chunks the way `esbuild.config.js` does (the plugins and the chunk table come
+ * from `build/chunks.js`, which both use) and reads the metafiles and the CSS.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
-import { makeVanillaExtractPlugins } from '../build/vanilla-extract.js';
+import { CHUNKS, chunkBuilds, chunkFile, chunkImports, chunkStylePlugins, mainStyleOptions, styleOptionsFor } from '../build/chunks.js';
+import { makeVanillaExtractPlugins, ownedStyleFiles } from '../build/vanilla-extract.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 
 /** The mapping modules small enough to be in the element itself: the roles. */
 const ALLOWED_IN_ELEMENT = ['core/mapping/types.ts'];
 
-/** The same rewrite as `esbuild.config.js`: the dynamic import of the chunk entry becomes the mapping file. */
-const mappingImport: esbuild.Plugin = {
-  name: 'mapping-chunk-import',
-  setup(build) {
-    build.onResolve({ filter: /mapping-chunk\.ts$/ }, (args) => (args.kind === 'dynamic-import' ? { path: './log2trace-mapping.js', external: true } : undefined));
-  },
-};
-
 const common = { absWorkingDir: ROOT, bundle: true, format: 'esm', write: false, metafile: true, logLevel: 'silent' } as const;
 const element = await esbuild.build({
   ...common,
   entryPoints: ['src/log2trace.ts'],
   outfile: 'out/log2trace.js',
-  plugins: [mappingImport, ...makeVanillaExtractPlugins({ manifest: 'src/styles.ts' })],
+  plugins: [chunkImports(false), ...makeVanillaExtractPlugins(mainStyleOptions())],
 });
-const chunk = await esbuild.build({ ...common, entryPoints: ['src/element/mapping-chunk.ts'], outfile: 'out/log2trace-mapping.js' });
+type TableChunk = (typeof CHUNKS)[number];
+/** The chunk of the table that `esbuild.config.js` builds under this name. */
+const chunkNamed = (name: string): TableChunk => {
+  const found = CHUNKS.find((candidate) => candidate.name === name);
+  assert.ok(found !== undefined, `the chunk table has ${name}`);
+  return found;
+};
+// a view's chunk imports its `*.css.ts` files for their class names and its own CSS, so it builds with the plugins of its manifest
+const buildChunk = (entry: TableChunk) =>
+  esbuild.build({ ...common, entryPoints: [entry.entry], outfile: `out/${chunkFile(entry, false)}`, plugins: chunkStylePlugins(entry) });
+const chunk = await buildChunk(chunkNamed('mapping'));
+const VIEWS = ['lanes', 'flame', 'service', 'sequence', 'stats'] as const;
+const viewChunks = Object.fromEntries(await Promise.all(VIEWS.map(async (id) => [id, await buildChunk(chunkNamed(`view-${id}`))] as const)));
+const filtersChunk = await buildChunk(chunkNamed('filters'));
 
 const jsOutput = (result: esbuild.Metafile): esbuild.Metafile['outputs'][string] => {
   const found = Object.entries(result.outputs).find(([file]) => file.endsWith('.js'));
@@ -41,9 +54,29 @@ const jsOutput = (result: esbuild.Metafile): esbuild.Metafile['outputs'][string]
 };
 const sources = (output: esbuild.Metafile['outputs'][string]): string[] => Object.keys(output.inputs).map((file) => file.replaceAll('\\', '/'));
 
-test('the element is one file that imports only the mapping file, and only on demand', () => {
+test('the element is one file that imports only the chunk files, and only on demand', () => {
   const output = jsOutput(element.metafile);
-  assert.deepEqual(output.imports.map((edge) => [edge.path, edge.kind, edge.external]), [['./log2trace-mapping.js', 'dynamic-import', true]]);
+  const expected = ['./log2trace-mapping.js', './log2trace-filters.js', ...VIEWS.map((id) => `./log2trace-view-${id}.js`)].sort();
+  assert.deepEqual(output.imports.map((edge) => [edge.path, edge.kind, edge.external]).sort(), expected.map((path) => [path, 'dynamic-import', true]));
+});
+
+test('the element holds the waterfall and only the meta of the other views', () => {
+  const inElement = sources(jsOutput(element.metafile));
+  assert.ok(inElement.some((file) => file.endsWith('views/waterfall/view.ts')), 'the waterfall is in the element');
+  for (const id of VIEWS) {
+    const own = inElement.filter((file) => file.includes(`views/${id}/`));
+    assert.deepEqual(own.map((file) => file.slice(file.lastIndexOf('/') + 1)), ['meta.ts'], `only the ${id} view's meta.ts is in the element`);
+  }
+});
+
+test('each view chunk holds its own view and no other view', () => {
+  for (const id of VIEWS) {
+    const inChunk = sources(jsOutput(viewChunks[id].metafile));
+    for (const file of ['chunk.ts', 'view.ts']) assert.ok(inChunk.some((source) => source.endsWith(`views/${id}/${file}`)), `${id}/${file} is in its chunk`);
+    assert.deepEqual(inChunk.filter((source) => VIEWS.some((other) => other !== id && source.includes(`views/${other}/`))), [], `no other lazy view is in the ${id} chunk`);
+    assert.deepEqual(inChunk.filter((source) => source.includes('/element/')), [], `the ${id} chunk does not import from the element`);
+    assert.deepEqual(jsOutput(viewChunks[id].metafile).imports, [], `the ${id} chunk is one file`);
+  }
 });
 
 test('the inference is in the mapping file only; the element holds just the small mapping modules', () => {
@@ -53,4 +86,198 @@ test('the inference is in the mapping file only; the element holds just the smal
   for (const file of ['core/mapping/infer.ts', 'core/mapping/advice.ts', 'core/mapping/advisors.ts', 'core/mapping/profile.ts', 'core/mapping/describe.ts']) {
     assert.ok(inChunk.some((source) => source.endsWith(file)), `${file} is in the mapping file`);
   }
+});
+
+test('the filter bar is in the filters file only; the element keeps the filter model and the rules', () => {
+  const inElement = sources(jsOutput(element.metafile));
+  assert.deepEqual(inElement.filter((file) => file.includes('shell/filter/')), [], 'no source of the bar is in the element');
+  for (const file of ['core/filter-model.ts', 'core/filter.ts', 'element/filter-controller.ts']) assert.ok(inElement.some((source) => source.endsWith(file)), `${file} is in the element`);
+
+  const output = jsOutput(filtersChunk.metafile);
+  const inChunk = sources(output);
+  for (const file of ['shell/filter/chunk.ts', 'shell/filter/filter-bar.ts']) assert.ok(inChunk.some((source) => source.endsWith(file)), `${file} is in the filters file`);
+  assert.deepEqual(inChunk.filter((source) => source.includes('/element/')), [], 'the filters file does not import from the element');
+  assert.deepEqual(output.imports, [], 'the filters file is one file');
+});
+
+test('the chunk table names the mapping file as it was named before it was a table, and one file per lazy view', () => {
+  assert.deepEqual(CHUNKS.map((c) => [c.name, chunkFile(c, false), chunkFile(c, true)]), [
+    ['mapping', 'log2trace-mapping.js', 'log2trace-mapping.min.js'],
+    ...VIEWS.map((id) => [`view-${id}`, `log2trace-view-${id}.js`, `log2trace-view-${id}.min.js`]),
+    ['filters', 'log2trace-filters.js', 'log2trace-filters.min.js'],
+  ]);
+  assert.deepEqual(chunkBuilds(true)[0], { entryPoints: ['src/element/mapping-chunk.ts'], minify: true, outfile: 'dist/log2trace-mapping.min.js', plugins: [] });
+  assert.deepEqual(chunkBuilds(false).slice(1, -1).map((c) => c.entryPoints), VIEWS.map((id) => [`src/views/${id}/chunk.ts`]));
+  assert.deepEqual(chunkBuilds(false).at(-1)?.entryPoints, ['src/shell/filter/chunk.ts']);
+});
+
+// The CSS of the lazy views
+
+/** The text of the JS file of a build. */
+const jsText = (result: { outputFiles?: esbuild.OutputFile[] }): string => {
+  const file = result.outputFiles?.find((output) => output.path.endsWith('.js'));
+  assert.ok(file !== undefined, 'a JavaScript output');
+  return file.text;
+};
+const elementJs = jsText(element);
+
+/** Runs a bundle that only exports data (no DOM). */
+const load = (result: { outputFiles?: esbuild.OutputFile[] }): Promise<Record<string, unknown>> =>
+  import(`data:text/javascript;base64,${Buffer.from(jsText(result)).toString('base64')}`) as Promise<Record<string, unknown>>;
+
+/** The class names and `var(--name)` references that stylesheet modules export, under the names the (dev) bundles give them. */
+async function classNamesOf(files: readonly string[]): Promise<string[]> {
+  const exports = files.map((file, index) => `export * as m${index} from ${JSON.stringify(file.replaceAll('\\', '/'))};`);
+  const result = await esbuild.build({
+    ...common,
+    stdin: { contents: exports.join('\n'), resolveDir: ROOT, loader: 'ts' },
+    outfile: 'out/class-names.js',
+    plugins: makeVanillaExtractPlugins(mainStyleOptions()),
+  });
+  const found = (value: unknown): string[] => {
+    if (typeof value === 'string') return value.split(/\s+/);
+    return typeof value === 'object' && value !== null ? Object.values(value).flatMap(found) : [];
+  };
+  return [...new Set(found(await load(result)).filter((name) => name !== ''))];
+}
+
+/** The `*.css.ts` files the manifest of a chunk owns, absolute. */
+const stylesOf = (name: string): string[] => {
+  const options = styleOptionsFor(chunkNamed(name));
+  assert.ok(options !== undefined, `${name} has a style manifest`);
+  return ownedStyleFiles({ ...options, absWorkingDir: ROOT });
+};
+
+/** `virtual:component-css` as the build of a chunk produces it: what its bundle embeds. */
+async function chunkCss(name: string): Promise<string> {
+  const result = await esbuild.build({
+    ...common,
+    stdin: { contents: "export { default } from 'virtual:component-css';", resolveDir: ROOT, loader: 'ts' },
+    outfile: 'out/css.js',
+    plugins: chunkStylePlugins(chunkNamed(name)),
+  });
+  const css = (await load(result)).default;
+  assert.equal(typeof css, 'string');
+  return css as string;
+}
+
+/** The element's own `virtual:component-css`. */
+async function loadMainCss(): Promise<string> {
+  const result = await esbuild.build({
+    ...common,
+    stdin: { contents: "export { default } from 'virtual:component-css';", resolveDir: ROOT, loader: 'ts' },
+    outfile: 'out/main-css.js',
+    plugins: makeVanillaExtractPlugins(mainStyleOptions()),
+  });
+  return (await load(result)).default as string;
+}
+
+/** How the build embeds a CSS text in a JS template literal (`build/vanilla-extract.js`). */
+const embedded = (css: string): string => css.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+const classSelectors = (css: string): Set<string> => new Set(Array.from(css.matchAll(/\.([A-Za-z_][\w-]*)/g), (match) => match[1]));
+
+test("the element's file holds no class of a lazy view's stylesheets", async () => {
+  for (const id of VIEWS) {
+    const names = await classNamesOf(stylesOf(`view-${id}`));
+    assert.ok(names.length > 0, `the ${id} view has classes`);
+    assert.deepEqual(names.filter((name) => elementJs.includes(name)), [], `no class of the ${id} view is in the element's file, CSS included`);
+  }
+  assert.ok(elementJs.includes('prefers-color-scheme'), 'what the views share, the tokens, is in the element');
+});
+
+test("each view's chunk embeds its own CSS, which styles every class its code uses from its own stylesheets", async () => {
+  for (const id of VIEWS) {
+    const css = await chunkCss(`view-${id}`);
+    const js = jsText(viewChunks[id]);
+    assert.ok(js.includes(embedded(css)), `the ${id} chunk embeds its CSS`);
+    assert.doesNotMatch(css, /prefers-color-scheme/, 'the shared tokens stay in the element');
+    const own = await classNamesOf(stylesOf(`view-${id}`));
+    const classes = classSelectors(css);
+    // a class has a rule; a variable (`var(--name)`) is declared or read by one
+    const styled = (name: string): boolean => (name.startsWith('var(') ? css.includes(name.slice(4, -1)) : classes.has(name));
+    // the CSS is cut out of the chunk's text first: what is left is the code that names the classes
+    const used = own.filter((name) => js.replace(embedded(css), '').includes(name));
+    assert.ok(used.length > 0, `the ${id} chunk uses classes of its own stylesheets`);
+    assert.deepEqual(used.filter((name) => !styled(name)), [], `the ${id} CSS styles every class its code uses`);
+  }
+});
+
+test("the element's file holds no class of the filter bar's stylesheet, and the filters file has its own CSS", async () => {
+  const names = await classNamesOf(stylesOf('filters'));
+  assert.ok(names.length > 0, 'the filter bar has classes');
+  assert.deepEqual(names.filter((name) => elementJs.includes(name)), [], "no class of the filter bar is in the element's file, CSS included");
+
+  const css = await chunkCss('filters');
+  const js = jsText(filtersChunk);
+  assert.ok(js.includes(embedded(css)), 'the filters file embeds its CSS');
+  assert.doesNotMatch(css, /prefers-color-scheme/, 'the shared tokens stay in the element');
+  const classes = classSelectors(css);
+  const styled = (name: string): boolean => (name.startsWith('var(') ? css.includes(name.slice(4, -1)) : classes.has(name));
+  const used = names.filter((name) => js.replace(embedded(css), '').includes(name));
+  assert.ok(used.length > 0, 'the filters file uses classes of its stylesheet');
+  assert.deepEqual(used.filter((name) => !styled(name)), [], 'the CSS styles every class the bar uses');
+  // nothing the element's sheet has is repeated in the filters file
+  const mainClasses = classSelectors((await loadMainCss()));
+  assert.deepEqual([...classes].filter((name) => mainClasses.has(name)), [], "the filters CSS repeats no class of the element's sheet");
+});
+
+/** The class names and variables the given stylesheet modules export when a bundle with these plugins compiles them (minified builds give short names). */
+async function namesWith(files: readonly string[], plugins: esbuild.Plugin[], minify: boolean): Promise<Record<string, string>> {
+  const exports = files.map((file, index) => `export * as m${index} from ${JSON.stringify(file.replaceAll('\\', '/'))};`);
+  const result = await esbuild.build({ ...common, minify, stdin: { contents: exports.join('\n'), resolveDir: ROOT, loader: 'ts' }, outfile: 'out/names.js', plugins });
+  const flat: Record<string, string> = {};
+  const walk = (prefix: string, value: unknown): void => {
+    if (typeof value === 'string') flat[prefix] = value;
+    else if (typeof value === 'object' && value !== null) for (const [key, inner] of Object.entries(value)) walk(`${prefix}.${key}`, inner);
+  };
+  walk('', await load(result));
+  return flat;
+}
+
+test('minified builds name a stylesheet the same in the element and in every chunk that imports it', async () => {
+  const shared = [resolve(ROOT, 'src/kit/a11y.css.ts'), resolve(ROOT, 'src/kit/theme/tokens.css.ts')];
+  for (const minify of [false, true]) {
+    const inElement = await namesWith(shared, makeVanillaExtractPlugins(mainStyleOptions()), minify);
+    assert.ok(Object.keys(inElement).length > 0, 'the shared sheets export names');
+    for (const entry of CHUNKS.filter((chunk) => chunk.styles !== undefined)) {
+      assert.deepEqual(await namesWith(shared, chunkStylePlugins(entry), minify), inElement, `${entry.name}: shared names equal the element's (minify: ${minify})`);
+      // a chunk's own sheets get the same names whichever bundle compiles them: the CSS it embeds is the CSS its code names
+      const own = ownedStyleFiles({ ...(styleOptionsFor(entry) as NonNullable<ReturnType<typeof styleOptionsFor>>), absWorkingDir: ROOT });
+      const named = await namesWith(own, chunkStylePlugins(entry), minify);
+      const css = await chunkCssWith(entry.name, minify);
+      const classes = classSelectors(css);
+      const classNames = Object.values(named).filter((value) => !value.startsWith('var('));
+      assert.ok(classNames.length > 0, `${entry.name} exports class names`);
+      // the CSS the chunk embeds (built by the nested build) selects only classes under the names the chunk's own build gives its code
+      const exported = new Set(classNames.flatMap((value) => value.split(/\s+/)).filter((name) => name !== ''));
+      const foreign = [...classes].filter((name) => !exported.has(name));
+      assert.deepEqual(foreign, [], `${entry.name}: every class the CSS selects is a name the code gets (minify: ${minify})`);
+      assert.ok(classes.size > 0 && [...classes].every((name) => exported.has(name)), `${entry.name}: the CSS has rules (minify: ${minify})`);
+    }
+  }
+});
+
+/** `virtual:component-css` of a chunk, built with or without minification. */
+async function chunkCssWith(name: string, minify: boolean): Promise<string> {
+  const result = await esbuild.build({
+    ...common,
+    minify,
+    stdin: { contents: "export { default } from 'virtual:component-css';", resolveDir: ROOT, loader: 'ts' },
+    outfile: 'out/css-min.js',
+    plugins: chunkStylePlugins(chunkNamed(name)),
+  });
+  return (await load(result)).default as string;
+}
+
+test('the manifests of the element and of the chunks own every stylesheet under src/, each once', () => {
+  const all = readdirSync(resolve(ROOT, 'src'), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.css.ts'))
+    .map((entry) => resolve(entry.parentPath, entry.name));
+  const options = [mainStyleOptions(), ...CHUNKS.map((entry) => styleOptionsFor(entry)).filter((entry) => entry !== undefined)];
+  const owned = options.flatMap((entry) => ownedStyleFiles({ ...entry, absWorkingDir: ROOT }));
+  assert.deepEqual(owned.filter((file, index) => owned.indexOf(file) !== index), [], 'no stylesheet is in two manifests');
+  assert.deepEqual(all.sort(), owned.sort(), 'every stylesheet is in a manifest');
+  for (const id of VIEWS) assert.ok(stylesOf(`view-${id}`).length > 0, `the ${id} view owns stylesheets`);
+  assert.ok(stylesOf('filters').length > 0, 'the filter bar owns stylesheets');
+  assert.equal(chunkNamed('mapping').styles, undefined, 'the mapping chunk has no CSS');
 });

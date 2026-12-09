@@ -46,6 +46,7 @@ import {
   NODE_WIDTH,
   type ServiceGraph,
 } from './model.ts';
+import * as meta from './meta.ts';
 import * as styles from './view.css.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -831,8 +832,8 @@ export class ServiceView implements TraceView {
 
 /** The Service Graph view definition for registration. */
 export const serviceDefinition: ViewDefinition = {
-  id: 'service',
-  label: 'Service graph',
-  capabilities: { legend: false },
+  id: meta.id,
+  label: meta.label,
+  capabilities: meta.capabilities,
   create: () => new ServiceView(),
 };

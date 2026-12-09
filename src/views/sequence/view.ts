@@ -25,6 +25,7 @@ import {
   type InternalSpanMode,
   type ReturnArrowMode,
 } from './settings.ts';
+import * as meta from './meta.ts';
 import * as styles from './view.css.ts';
 
 /** Maps the keys of the input kit to the `KeyboardEvent.key` values the sequence reducer handles. */
@@ -471,8 +472,8 @@ export class SequenceView implements TraceView {
 
 /** The sequence diagram, as the element lists it. */
 export const sequenceDefinition: ViewDefinition = {
-  id: 'sequence',
-  label: 'Sequence',
-  capabilities: { legend: true },
+  id: meta.id,
+  label: meta.label,
+  capabilities: meta.capabilities,
   create: () => new SequenceView(),
 };

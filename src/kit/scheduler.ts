@@ -394,15 +394,22 @@ export function createFrameScheduler(options: FrameSchedulerOptions = {}): Frame
   };
 }
 
-let shared: FrameScheduler | undefined;
+/**
+ * Where the page's frame loop lives. A lazy chunk of the element carries its own copy of this module, so
+ * a module variable would give every copy a loop of its own; the global registry key is the one thing
+ * all copies agree on. The suffix is the version of the {@link FrameScheduler} contract: bump it by hand
+ * when the shape of `FrameScheduler` changes, so a copy never uses a loop it does not understand.
+ */
+const SHARED_KEY = Symbol.for('log2trace-ui/frame-scheduler@1');
 
 /**
  * The page's frame loop, created on first use: every view and surface that
  * does not bring its own shares this one, which is what keeps it to a single
- * `requestAnimationFrame` per page. Creating it touches no browser API; the
- * first frame request does.
+ * `requestAnimationFrame` per page, also across the copies of this module in
+ * the element's bundle and its lazy chunks. Creating it touches no browser
+ * API; the first frame request does.
  */
 export function getFrameScheduler(): FrameScheduler {
-  shared ??= createFrameScheduler();
-  return shared;
+  const registry = globalThis as unknown as Record<symbol, FrameScheduler | undefined>;
+  return (registry[SHARED_KEY] ??= createFrameScheduler());
 }
