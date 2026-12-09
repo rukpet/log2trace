@@ -26,7 +26,7 @@ import type { TraceVisualizerConfig } from './config.ts';
  */
 export type MappingApi =
   & Pick<typeof import('../core/mapping/index.ts'), 'inferTransformConfig' | 'inferWithAdvisor' | 'chromeAdvisor' | 'urlAdvisor' | 'describeMapping'>
-  & Pick<typeof import('../shell/mapping-model.ts'), 'attributeString' | 'copyableMapping'>;
+  & Pick<typeof import('../shell/mapping-copy.ts'), 'attributeString' | 'copyableMapping'>;
 
 /** The mapping could not be worked out or is missing; the message is for the status area. */
 export class MappingError extends Error {

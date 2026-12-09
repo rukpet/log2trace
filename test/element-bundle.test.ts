@@ -4,6 +4,10 @@
  * demand, so pages that use none of `auto-mapping`, the other views and filters do not download them. The element stays
  * one file: it imports nothing else statically.
  *
+ * A chunk does not carry the modules it shares with the element (the scheduler, the DOM helpers, the
+ * transform, ...): the element puts them in a registry when it is evaluated and the chunk reads them from
+ * there (`build/shared-api.js`), so the page holds one copy.
+ *
  * The CSS of a lazy view, and of the filter bar, is in its file too: the element's stylesheet holds what is
  * shared, and each chunk holds its own, which it adopts when the view mounts or the bar is created.
  *
@@ -18,6 +22,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { CHUNKS, chunkBuilds, chunkFile, chunkImports, chunkStylePlugins, mainStyleOptions, styleOptionsFor } from '../build/chunks.js';
+import { computeSharedApi, exposeSharedApi, useSharedApi } from '../build/shared-api.js';
 import { makeVanillaExtractPlugins, ownedStyleFiles } from '../build/vanilla-extract.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -26,11 +31,14 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const ALLOWED_IN_ELEMENT = ['core/mapping/types.ts'];
 
 const common = { absWorkingDir: ROOT, bundle: true, format: 'esm', write: false, metafile: true, logLevel: 'silent' } as const;
+// the code the chunks share with the element: what the element exposes and the chunks read (`build/shared-api.js`)
+const api = await computeSharedApi({ root: ROOT });
+const shared = { api };
 const element = await esbuild.build({
   ...common,
   entryPoints: ['src/log2trace.ts'],
   outfile: 'out/log2trace.js',
-  plugins: [chunkImports(false), ...makeVanillaExtractPlugins(mainStyleOptions())],
+  plugins: [chunkImports(false), exposeSharedApi(shared), ...makeVanillaExtractPlugins(mainStyleOptions())],
 });
 type TableChunk = (typeof CHUNKS)[number];
 /** The chunk of the table that `esbuild.config.js` builds under this name. */
@@ -39,9 +47,12 @@ const chunkNamed = (name: string): TableChunk => {
   assert.ok(found !== undefined, `the chunk table has ${name}`);
   return found;
 };
-// a view's chunk imports its `*.css.ts` files for their class names and its own CSS, so it builds with the plugins of its manifest
-const buildChunk = (entry: TableChunk) =>
-  esbuild.build({ ...common, entryPoints: [entry.entry], outfile: `out/${chunkFile(entry, false)}`, plugins: chunkStylePlugins(entry) });
+// the chunk as `esbuild.config.js` builds it: with the shared code taken from the element, and, for a view, the plugins of its style manifest (it imports its `*.css.ts` files for their class names and its own CSS)
+const chunkBuild = (entry: TableChunk, minify = false) => {
+  const options = chunkBuilds(minify, CHUNKS, (chunk) => useSharedApi(shared, chunk))[CHUNKS.indexOf(entry)];
+  return esbuild.build({ ...common, minify, entryPoints: options.entryPoints, outfile: `out/${chunkFile(entry, minify)}`, plugins: options.plugins });
+};
+const buildChunk = (entry: TableChunk) => chunkBuild(entry);
 const chunk = await buildChunk(chunkNamed('mapping'));
 const VIEWS = ['lanes', 'flame', 'service', 'sequence', 'stats'] as const;
 const viewChunks = Object.fromEntries(await Promise.all(VIEWS.map(async (id) => [id, await buildChunk(chunkNamed(`view-${id}`))] as const)));
@@ -121,9 +132,11 @@ const jsText = (result: { outputFiles?: esbuild.OutputFile[] }): string => {
 };
 const elementJs = jsText(element);
 
-/** Runs a bundle that only exports data (no DOM). */
+/** Runs a bundle that only exports data (no DOM). Every run evaluates the text again: the loader keeps a module by its URL, a failed one too. */
+let runs = 0;
 const load = (result: { outputFiles?: esbuild.OutputFile[] }): Promise<Record<string, unknown>> =>
-  import(`data:text/javascript;base64,${Buffer.from(jsText(result)).toString('base64')}`) as Promise<Record<string, unknown>>;
+  import(`data:text/javascript;base64,${Buffer.from(`${jsText(result)}
+//# run ${runs++}`).toString('base64')}`) as Promise<Record<string, unknown>>;
 
 /** The class names and `var(--name)` references that stylesheet modules export, under the names the (dev) bundles give them. */
 async function classNamesOf(files: readonly string[]): Promise<string[]> {
@@ -280,4 +293,97 @@ test('the manifests of the element and of the chunks own every stylesheet under 
   for (const id of VIEWS) assert.ok(stylesOf(`view-${id}`).length > 0, `the ${id} view owns stylesheets`);
   assert.ok(stylesOf('filters').length > 0, 'the filter bar owns stylesheets');
   assert.equal(chunkNamed('mapping').styles, undefined, 'the mapping chunk has no CSS');
+});
+
+// The code the chunks share with the element
+
+const allChunks = await Promise.all(CHUNKS.map(async (entry) => [entry, await chunkBuild(entry)] as const));
+
+/** Runs the registry module of the element: the shared modules and the line that publishes them, nothing else of the element. */
+async function evaluateRegistry(): Promise<unknown[]> {
+  const result = await esbuild.build({
+    ...common,
+    stdin: { contents: "import 'virtual:shared-api';", resolveDir: ROOT, loader: 'ts' },
+    outfile: 'out/registry.js',
+    plugins: [exposeSharedApi(shared)],
+  });
+  await load(result);
+  const registry: unknown = Reflect.get(globalThis, Symbol.for(api.key));
+  assert.ok(Array.isArray(registry), 'the registry is a list');
+  return registry as unknown[];
+}
+
+/** The modules of `src/` (not stylesheets) that a bundle's output really contains code of. */
+const codeModules = (output: esbuild.Metafile['outputs'][string]): string[] =>
+  Object.entries(output.inputs)
+    .filter(([file, input]) => input.bytesInOutput > 0 && !file.includes(':') && file.endsWith('.ts') && !file.endsWith('.css.ts'))
+    .map(([file]) => file.replaceAll('\\', '/'))
+    .sort();
+
+test('no code is both in the element and in a chunk, and every chunk is still one file', () => {
+  assert.ok(api.shared.length > 0, 'there are shared modules');
+  const inElement = new Set(codeModules(jsOutput(element.metafile)));
+  for (const [entry, result] of allChunks) {
+    const output = jsOutput(result.metafile);
+    assert.deepEqual(codeModules(output).filter((file) => inElement.has(file)), [], `the ${entry.name} chunk holds no code the element has`);
+    assert.deepEqual(output.imports, [], `the ${entry.name} chunk is one file`);
+  }
+});
+
+test('exposing the shared code brings no module into the element that it did not have', async () => {
+  // what a chunk takes from the element must already be there: sharing must not move the chunk's code into every page
+  const alone = await esbuild.build({
+    ...common,
+    entryPoints: ['src/log2trace.ts'],
+    outfile: 'out/log2trace.js',
+    plugins: [chunkImports(false), exposeSharedApi({ api: undefined }), ...makeVanillaExtractPlugins(mainStyleOptions())],
+  });
+  assert.deepEqual(codeModules(jsOutput(element.metafile)), codeModules(jsOutput(alone.metafile)));
+});
+
+test('the element holds the modules the chunks share, the frame scheduler among them', () => {
+  // the element holds each of them, which is what makes sharing possible
+  const inElement = sources(jsOutput(element.metafile));
+  for (const file of ['src/kit/scheduler.ts', 'src/kit/dom.ts', 'src/core/transform.ts']) {
+    assert.ok(api.shared.includes(file) && inElement.includes(file), `${file} is shared and in the element`);
+  }
+  assert.ok(allChunks.every(([, result]) => !sources(jsOutput(result.metafile)).includes('src/kit/scheduler.ts')), 'the frame scheduler is in no chunk: one frame loop for the page');
+});
+
+test('a chunk evaluated without the registry of its build says that the element has to load it', async () => {
+  const mapping = allChunks.find(([entry]) => entry.name === 'mapping');
+  assert.ok(mapping !== undefined);
+  const message = /log2trace-mapping\.js must be loaded by the log2trace\.js of the same build/;
+  await assert.rejects(load(mapping[1]), message);
+  // the registry of another build has another name, and does not do
+  const other = Symbol.for('log2trace-ui/shared@00000000');
+  Reflect.set(globalThis, other, []);
+  try {
+    await assert.rejects(load(mapping[1]), message);
+  } finally {
+    Reflect.deleteProperty(globalThis, other);
+  }
+  const minified = await chunkBuild(chunkNamed('mapping'), true);
+  await assert.rejects(load(minified), /log2trace-mapping\.min\.js must be loaded by the log2trace\.min\.js of the same build/);
+});
+
+test('the element exposes exactly the computed API, and a chunk that finds it runs', async () => {
+  assert.match(api.key, /^log2trace-ui\/shared@[0-9a-f]{8}$/);
+  assert.ok(elementJs.includes(`Symbol.for("${api.key}")`), 'the element publishes the registry under the key of the API');
+  assert.ok(api.modules.length > 0 && api.modules.every(({ names }) => names.length > 0), 'every module in the API has names');
+  const registry = await evaluateRegistry();
+  try {
+    assert.deepEqual(registry.map((entry) => Object.keys(entry as object)), api.modules.map(({ names }) => names), 'one entry per module, with exactly its names');
+    for (const [entry] of allChunks) {
+      for (const [module, names] of Object.entries(api.used[entry.name])) {
+        const index = api.modules.findIndex((candidate) => candidate.module === module);
+        assert.ok(index >= 0 && names.every((name) => api.modules[index].names.includes(name)), `${entry.name}: ${module} is in the API with the names the chunk takes`);
+      }
+    }
+    const mapping = allChunks.find(([entry]) => entry.name === 'mapping');
+    assert.ok(mapping !== undefined);
+    assert.equal(typeof (await load(mapping[1])).inferTransformConfig, 'function', 'the mapping chunk runs on the shared modules');
+  } finally {
+    Reflect.deleteProperty(globalThis, Symbol.for(api.key));
+  }
 });

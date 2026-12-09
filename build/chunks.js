@@ -6,8 +6,10 @@ import { makeVanillaExtractPlugins } from './vanilla-extract.js';
  *
  * The element (`dist/log2trace.js`, `.min.js`) is one file that works alone. A chunk is a second
  * bundle, `dist/log2trace-<name>.js` and `.min.js`, that the element imports on demand by a relative
- * path (`src/element/chunk-loader.ts` loads it, and does not remember a failure). The chunk has its own
- * copy of the code it shares with the element; that is what keeps the element one file.
+ * path (`src/element/chunk-loader.ts` loads it, and does not remember a failure). The chunk does not
+ * bundle the modules it shares with the element: it reads them at run time from a registry the element
+ * fills when it is evaluated (`build/shared-api.js`), so the element stays one file that works alone and
+ * the code is on the page once. A chunk therefore only runs when the element of the same build loaded it.
  *
  * Adding a chunk is one line in {@link CHUNKS}: `esbuild.config.js` builds it and rewrites the dynamic
  * import of its entry in the element, and `test/element-bundle.test.ts` builds it the same way.
@@ -117,8 +119,14 @@ export function chunkImports(minify, chunks = CHUNKS) {
  *
  * @param {boolean} minify
  * @param {readonly Chunk[]} [chunks]
+ * @param {(chunk: Chunk) => import('esbuild').Plugin} [sharedCode] - A plugin per chunk that takes the code shared with the element from the element (`useSharedApi` in `build/shared-api.js`); it goes first, so it sees the imports before anything else. Without it a chunk bundles its own copies.
  * @returns {Array<{ entryPoints: string[]; minify: boolean; outfile: string; plugins: import('esbuild').Plugin[] }>}
  */
-export function chunkBuilds(minify, chunks = CHUNKS) {
-  return chunks.map((chunk) => ({ entryPoints: [chunk.entry], minify, outfile: `dist/${chunkFile(chunk, minify)}`, plugins: chunkStylePlugins(chunk, chunks) }));
+export function chunkBuilds(minify, chunks = CHUNKS, sharedCode = undefined) {
+  return chunks.map((chunk) => ({
+    entryPoints: [chunk.entry],
+    minify,
+    outfile: `dist/${chunkFile(chunk, minify)}`,
+    plugins: [...(sharedCode === undefined ? [] : [sharedCode(chunk)]), ...chunkStylePlugins(chunk, chunks)],
+  }));
 }

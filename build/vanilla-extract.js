@@ -133,7 +133,8 @@ export function makeVanillaExtractPlugins({ manifest, identifiers, exclude }) {
 /**
  * Bundles the manifest and collects the CSS of the stylesheets it imports. `css` is undefined
  * when that failed, and `errors` says why. The files to watch are reported either way, so that
- * a watch-mode build reruns when one of them changes, including the edit that fixes a failure.
+ * an esbuild watcher reruns the build when one of them changes, including the edit that fixes a
+ * failure (`esbuild.config.js --watch` watches `src/` itself and rebuilds everything).
  *
  * @param {StyleOptions & { minify: boolean | undefined, absWorkingDir: string | undefined }} options
  * @returns {Promise<{ css?: string } & Required<Pick<esbuild.OnLoadResult, 'errors' | 'warnings' | 'watchFiles' | 'watchDirs'>>>}

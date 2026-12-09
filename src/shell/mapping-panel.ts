@@ -9,7 +9,8 @@
 
 import type { MappingResult } from '../core/mapping/index.ts';
 import { h } from '../kit/dom.ts';
-import { mappingButtonLabel, needsReview, type CopyableMapping } from './mapping-model.ts';
+import type { CopyableMapping } from './mapping-copy.ts';
+import { mappingButtonLabel, needsReview } from './mapping-model.ts';
 import * as styles from './shell.css.ts';
 
 /** The "Mapping" toolbar button. */

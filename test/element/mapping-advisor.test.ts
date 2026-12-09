@@ -12,7 +12,7 @@ import type { Advisor, AdvisorRequest, MappingResult } from '../../src/core/mapp
 import { advisorFor, mappingSource, MappingState, type MappingChange } from '../../src/element/mapping-state.ts';
 import type { TraceVisualizerConfig } from '../../src/element/config.ts';
 import { payloadToIndex } from '../../src/element/data-source.ts';
-import { copyableMapping } from '../../src/shell/mapping-model.ts';
+import { copyableMapping } from '../../src/shell/mapping-copy.ts';
 import { describeMapping } from '../../src/core/mapping/index.ts';
 import { MAPPING_API } from '../support/mapping-api.ts';
 

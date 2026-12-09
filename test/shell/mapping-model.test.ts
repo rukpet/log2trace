@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inferTransformConfig, type MappingResult } from '../../src/core/mapping/index.ts';
 import type { LogEntry, SpanKindRule } from '../../src/core/config.ts';
-import { attributeString, copyableMapping, LOW_CONFIDENCE, mappingButtonLabel, needsReview, spanKindRuleMarkup, wasInferred } from '../../src/shell/mapping-model.ts';
+import { attributeString, copyableMapping, spanKindRuleMarkup } from '../../src/shell/mapping-copy.ts';
+import { LOW_CONFIDENCE, mappingButtonLabel, needsReview, wasInferred } from '../../src/shell/mapping-model.ts';
 import { readConfig, type AttributeSource } from '../../src/element/config.ts';
 import { readDemoJson } from '../support/demo-data.ts';
 
