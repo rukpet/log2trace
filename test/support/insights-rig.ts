@@ -5,11 +5,12 @@
  */
 
 import assert from 'node:assert/strict';
-import { analyzeTrace, detectInsights, type AdvisorSignal, type AiAnalysis, type AnalysisRequest } from '../../src/core/insights/index.ts';
+import { detectInsights, type AdvisorSignal, type AiAnalysis, type AnalysisRequest } from '../../src/core/insights/index.ts';
 import { createTraceStore } from '../../src/core/store.ts';
 import type { SpanId } from '../../src/core/span-set.ts';
 import type { TraceVisualizerConfig } from '../../src/element/config.ts';
 import { InsightsController, type AnalyzeCallback, type InsightsApi, type InsightsPanelLike } from '../../src/element/insights-controller.ts';
+import { createAnalysisSession } from '../../src/shell/insights/analysis.ts';
 import type { InsightsPanelEvents, InsightsPanelState } from '../../src/shell/insights/model.ts';
 import { demoIndex } from './insights-data.ts';
 
@@ -83,15 +84,17 @@ export function rig(config: TraceVisualizerConfig, options: { hold?: boolean; fa
   } as unknown as Rig;
   const api: InsightsApi<FakePanel> = {
     detectInsights,
-    analyzeTrace,
-    urlAdvisor: (url) => {
-      r.urls.push(url);
-      return model.advisor;
-    },
-    chromeAdvisor: () => {
-      r.chromeAdvisors++;
-      return model.advisor;
-    },
+    // the real session (the chunk's own module), with the models replaced by the fake one
+    createAnalysis: (onAnswer) => createAnalysisSession(onAnswer, {
+      urlAdvisor: (url) => {
+        r.urls.push(url);
+        return model.advisor;
+      },
+      chromeAdvisor: () => {
+        r.chromeAdvisors++;
+        return model.advisor;
+      },
+    }),
     createPanel: (events) => {
       r.panel = new FakePanel(events);
       return r.panel;

@@ -6,8 +6,9 @@
  */
 
 import type { SpanId, TraceStore } from '../core/index.ts';
-import type { AiAnalysis, AnalysisRequest, AnalyzeOptions, DetectOptions, Insight, InsightSeverity, ModelAdvisor } from '../core/insights/index.ts';
+import type { AiAnalysis, AnalysisRequest, DetectOptions, Insight, InsightSeverity, ModelAdvisor } from '../core/insights/index.ts';
 import type { SpanIndex } from '../core/span-index.ts';
+import type { AnalysisSession } from '../shell/insights/analysis.ts';
 import type { InsightsPanelEvents, InsightsPanelState } from '../shell/insights/model.ts';
 import type { TraceVisualizerConfig } from './config.ts';
 
@@ -25,9 +26,8 @@ export interface InsightsPanelLike {
 /** What the controller takes from the panel's file once it has loaded. */
 export interface InsightsApi<P extends InsightsPanelLike = InsightsPanelLike> {
   detectInsights(index: SpanIndex, options?: DetectOptions): readonly Insight[];
-  analyzeTrace(index: SpanIndex, insights: readonly Insight[], advisor: AnalyzeCallback, options?: AnalyzeOptions): Promise<AiAnalysis>;
-  urlAdvisor(url: string): AnalyzeCallback;
-  chromeAdvisor(): AnalyzeCallback;
+  /** The AI analysis of one element (the request that runs, the last answer); `onAnswer` hears every answer that is kept. */
+  createAnalysis(onAnswer: (analysis: AiAnalysis) => void): AnalysisSession;
   createPanel(events: InsightsPanelEvents): P;
 }
 
