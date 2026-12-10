@@ -424,6 +424,28 @@
           </div>
         </details>
 
+        <!-- 5. Insights: rule findings and optional AI analysis (opt-in, every data source) -->
+        <details class="pg-group" open>
+          <summary>5. Insights</summary>
+          <div class="pg-group-body">
+            <label class="ctrl-check" title="Add the Insights button and panel: findings about errors, the critical path, retries and data quality (the insights attribute)">
+              <input type="checkbox" id="pg-ins-on" aria-describedby="pg-ins-help">
+              <span>Find problems (<code>insights</code>)</span>
+            </label>
+            <p id="pg-ins-help" style="margin:0;font-size:0.74rem;color:var(--g-text-muted)">Rule-based findings appear in a panel next to the views, computed in the browser. Clicking a finding selects its spans in the active view.</p>
+            <div id="pg-ins-advisor-wrap" class="pg-field" hidden>
+              <label for="pg-ins-advisor">insights-advisor</label>
+              <select class="ctrl-select" id="pg-ins-advisor" aria-describedby="pg-ins-advisor-help">
+                <option value="none" selected>None</option>
+                <option value="url">URL</option>
+                <option value="chrome" id="pg-ins-advisor-chrome">Chrome built-in</option>
+              </select>
+              <input type="text" class="ctrl-input" id="pg-ins-advisor-url" value="/api/insights-advice" aria-label="insights-advisor URL" hidden>
+              <p id="pg-ins-advisor-help" style="margin:0;font-size:0.74rem;color:var(--g-text-muted)">Adds an <strong>AI analysis</strong> button to the panel. Nothing is sent until it is pressed, and then only a small masked brief of the findings and a few dozen spans, not the trace. The URL option posts it to that URL (the demo server answers <code>/api/insights-advice</code> through the <code>claude</code> or <code>agy</code> command line); Chrome built-in keeps it on the device.</p>
+            </div>
+          </div>
+        </details>
+
       </aside>
 
       <!-- ================================================================
@@ -651,15 +673,21 @@
     viz.traceData = data;
   }
 
-  // Chrome's built-in model: offered unless the browser has none (an unavailable model is not worth selecting)
-  {
-    const chromeOption = $('pg-tf-advisor-chrome');
+  // The code snippets of the last render (`renderGeneratedCode` arguments), so a control that changes
+  // only the element's attributes (Insights) can refresh them without rebuilding views and filters.
+  let lastCodeArgs = null;
+
+  /**
+   * Chrome's built-in model: offered in an advisor select unless the browser has none (an unavailable model is
+   * not worth selecting). `onUnavailable` runs when the select had it chosen and it turns out to be unavailable.
+   */
+  function offerChromeModel(select, chromeOption, onUnavailable) {
     const disable = () => {
       chromeOption.disabled = true;
       chromeOption.textContent = 'Chrome built-in (not available in this browser)';
-      if ($('pg-tf-advisor').value === 'chrome') {
-        $('pg-tf-advisor').value = 'none';
-        void loadSelectedDataset();
+      if (select.value === 'chrome') {
+        select.value = 'none';
+        onUnavailable();
       }
     };
     const model = globalThis.LanguageModel;
@@ -674,6 +702,44 @@
           else if (state === 'downloadable' || state === 'downloading') chromeOption.textContent = 'Chrome built-in (downloads the model first)';
         }, () => {});
     }
+  }
+  offerChromeModel($('pg-tf-advisor'), $('pg-tf-advisor-chrome'), () => { void loadSelectedDataset(); });
+  offerChromeModel($('pg-ins-advisor'), $('pg-ins-advisor-chrome'), () => refreshInsights());
+
+  /** `insights` is on: the element shows the Insights button and panel (any data source). */
+  function isInsightsOn() {
+    return $('pg-ins-on').checked;
+  }
+
+  /** The `insights-advisor` value to set (a URL or `chrome`), or '' for none. Only while `insights` is on. */
+  function readInsightsAdvisor() {
+    if (!isInsightsOn()) return '';
+    const mode = $('pg-ins-advisor').value;
+    if (mode === 'chrome') return 'chrome';
+    if (mode === 'url') return $('pg-ins-advisor-url').value.trim();
+    return '';
+  }
+
+  /**
+   * Set `insights` and `insights-advisor` on the element. The element reacts to attribute changes, so the
+   * dataset is not reloaded.
+   */
+  function syncInsights() {
+    const on = isInsightsOn();
+    const advisor = readInsightsAdvisor();
+    $('pg-ins-advisor-wrap').hidden = !on;
+    $('pg-ins-advisor-url').hidden = $('pg-ins-advisor').value !== 'url';
+    viz.toggleAttribute('insights', on);
+    if ((viz.getAttribute('insights-advisor') ?? '') !== advisor) {
+      if (advisor) viz.setAttribute('insights-advisor', advisor);
+      else viz.removeAttribute('insights-advisor');
+    }
+  }
+
+  /** A change of the Insights controls: update the element and the code snippets. */
+  function refreshInsights() {
+    syncInsights();
+    if (lastCodeArgs !== null) renderGeneratedCode(...lastCodeArgs);
   }
 
   function guessLogMapping(records) {
@@ -876,10 +942,12 @@
       }));
     }
 
+    syncInsights();
     renderGeneratedCode(enabledViews, activeFilters);
   }
 
   function renderGeneratedCode(enabledViews, activeFilters) {
+    lastCodeArgs = [enabledViews, activeFilters];
     const source = $('pg-source').value;
     const isLogTransform = logSource(source) !== null || (source === 'custom' && customPayloadKind === 'logs');
     const auto = isAutoMapping();
@@ -913,6 +981,10 @@
     }
     if (auto) hostAttrs.push(`  auto-mapping`);
     if (auto && advisor) hostAttrs.push(`  mapping-advisor="${attr(advisor)}"`);
+    const insightsOn = isInsightsOn();
+    const insightsAdvisor = readInsightsAdvisor();
+    if (insightsOn) hostAttrs.push(`  insights`);
+    if (insightsAdvisor) hostAttrs.push(`  insights-advisor="${attr(insightsAdvisor)}"`);
 
     if ($('pg-theme').value) hostAttrs.push(`  theme="${$('pg-theme').value}"`);
     hostAttrs.push(`  height="${$('pg-height').value}"`);
@@ -959,6 +1031,10 @@
     const autoJs = auto
       ? `viz.autoMapping = true;\n${advisor ? `viz.setAttribute('mapping-advisor', ${JSON.stringify(advisor)});\n` : ''}`
       : '';
+    // insights lines of the JavaScript: both are attributes (the element reacts to changes of them)
+    const insightsJs = insightsOn
+      ? `viz.setAttribute('insights', '');\n${insightsAdvisor ? `viz.setAttribute('insights-advisor', ${JSON.stringify(insightsAdvisor)});\n` : ''}`
+      : '';
 
     let jsOut;
     if (source === 'synthetic') {
@@ -966,20 +1042,20 @@
       const seed = Number($('pg-syn-seed').value) || 1;
       if ($('pg-syn-mode').value === 'flat') {
         jsOut = auto
-          ? `import 'log2trace-ui';\nimport { generateFlatLogs } from './perf-gen.js';\n\nconst viz = document.querySelector('#trace-viz');\n${autoJs}const logs = generateFlatLogs(${n * 2}, ${seed});\nviz.logData = { logs };`
-          : `import 'log2trace-ui';\nimport { generateFlatLogs, FLAT_TRANSFORM_CONFIG } from './perf-gen.js';\n\nconst viz = document.querySelector('#trace-viz');\nconst logs = generateFlatLogs(${n * 2}, ${seed});\nviz.logData = { logs, config: FLAT_TRANSFORM_CONFIG };`;
+          ? `import 'log2trace-ui';\nimport { generateFlatLogs } from './perf-gen.js';\n\nconst viz = document.querySelector('#trace-viz');\n${autoJs}${insightsJs}const logs = generateFlatLogs(${n * 2}, ${seed});\nviz.logData = { logs };`
+          : `import 'log2trace-ui';\nimport { generateFlatLogs, FLAT_TRANSFORM_CONFIG } from './perf-gen.js';\n\nconst viz = document.querySelector('#trace-viz');\n${insightsJs}const logs = generateFlatLogs(${n * 2}, ${seed});\nviz.logData = { logs, config: FLAT_TRANSFORM_CONFIG };`;
       } else {
-        jsOut = `import 'log2trace-ui';\nimport { generateTrace } from './perf-gen.js';\n\nconst viz = document.querySelector('#trace-viz');\nconst { traceData } = generateTrace({ n: ${n}, seed: ${seed}, ev: ${$('pg-syn-ev').value}, ns: ${$('pg-syn-ns').checked ? 1 : 0} });\nviz.traceData = traceData;`;
+        jsOut = `import 'log2trace-ui';\nimport { generateTrace } from './perf-gen.js';\n\nconst viz = document.querySelector('#trace-viz');\n${insightsJs}const { traceData } = generateTrace({ n: ${n}, seed: ${seed}, ev: ${$('pg-syn-ev').value}, ns: ${$('pg-syn-ns').checked ? 1 : 0} });\nviz.traceData = traceData;`;
       }
     } else if (isLogTransform) {
       const logUrl = source === 'custom' ? './my-logs.json' : LOG_SOURCES[source].url;
       const logData = auto
         ? 'viz.logData = { logs };'
         : `viz.logData = {\n  logs,\n  config: ${JSON.stringify(cfg, null, 2).replace(/\n/g, '\n  ')},\n};`;
-      jsOut = `import 'log2trace-ui';\n\nconst viz = document.querySelector('trace-visualizer');\n${autoJs}const logs = await (await fetch('${logUrl}')).json();\n${logData}`;
+      jsOut = `import 'log2trace-ui';\n\nconst viz = document.querySelector('trace-visualizer');\n${autoJs}${insightsJs}const logs = await (await fetch('${logUrl}')).json();\n${logData}`;
     } else {
       const url = source === 'custom' ? './my-trace.json' : (URL_MAP[source] ?? './data/ai-search-trace.json');
-      jsOut = `import 'log2trace-ui';\n\nconst viz = document.querySelector('trace-visualizer');\nviz.traceData = await (await fetch('${url}')).json();`;
+      jsOut = `import 'log2trace-ui';\n\nconst viz = document.querySelector('trace-visualizer');\n${insightsJs}viz.traceData = await (await fetch('${url}')).json();`;
     }
     setCodeBlock($('pg-code-js'), jsOut, 'javascript');
   }
@@ -1207,6 +1283,9 @@
     $('pg-tf-auto').checked = false;
     $('pg-tf-advisor').value = 'none';
     $('pg-tf-advisor-url').value = '/api/mapping-advice';
+    $('pg-ins-on').checked = false;
+    $('pg-ins-advisor').value = 'none';
+    $('pg-ins-advisor-url').value = '/api/insights-advice';
     void loadSelectedDataset();
   }
 
@@ -1280,6 +1359,11 @@
     $(id).addEventListener('change', () => { clearActivePreset(); void loadSelectedDataset(); });
   }
 
+  // Insights: the element reacts to its attributes, so the dataset stays loaded
+  for (const id of ['pg-ins-on', 'pg-ins-advisor', 'pg-ins-advisor-url']) {
+    $(id).addEventListener('change', () => { clearActivePreset(); refreshInsights(); });
+  }
+
   const liveShellIds = [
     'pg-span-h', 'pg-span-pad', 'pg-gutter', 'pg-seq-fold', 'pg-seq-internal', 'pg-seq-returns',
     'pg-stats-group', 'pg-stats-sort', 'pg-lanes-max-rows', 'pg-lanes-order', 'pg-lanes-peers',
@@ -1333,6 +1417,12 @@
         if (advisor === 'chrome') params.set('advisor', 'chrome');
         else if (advisor === 'url') params.set('advisor', $('pg-tf-advisor-url').value.trim());
       }
+      if (isInsightsOn()) {
+        params.set('insights', '1');
+        const insightsAdvisor = $('pg-ins-advisor').value;
+        if (insightsAdvisor === 'chrome') params.set('insights-advisor', 'chrome');
+        else if (insightsAdvisor === 'url') params.set('insights-advisor', $('pg-ins-advisor-url').value.trim());
+      }
     }
 
     const url = `${location.origin}${location.pathname}#${params.toString()}`;
@@ -1376,7 +1466,7 @@
     if (hash.has('preset') && PRESET_MAP[hash.get('preset')]) {
       applySetupPreset(hash.get('preset'));
     } else {
-      if (hash.has('n') || hash.has('source') || hash.has('views') || hash.has('theme') || hash.has('auto')) {
+      if (hash.has('n') || hash.has('source') || hash.has('views') || hash.has('theme') || hash.has('auto') || hash.has('insights')) {
         clearActivePreset();
       }
       if (hash.has('n')) {
@@ -1416,6 +1506,16 @@
         else if (advisor && /^\/(?!\/)/.test(advisor) && !advisor.includes('\\')) {
           $('pg-tf-advisor').value = 'url';
           $('pg-tf-advisor-url').value = advisor;
+        }
+      }
+      if (hash.get('insights') === '1') {
+        $('pg-ins-on').checked = true;
+        const insightsAdvisor = hash.get('insights-advisor');
+        if (insightsAdvisor === 'chrome' && !$('pg-ins-advisor-chrome').disabled) $('pg-ins-advisor').value = 'chrome';
+        // Same rule as for the mapping advisor: the brief of the reader's trace may only go to this server.
+        else if (insightsAdvisor && /^\/(?!\/)/.test(insightsAdvisor) && !insightsAdvisor.includes('\\')) {
+          $('pg-ins-advisor').value = 'url';
+          $('pg-ins-advisor-url').value = insightsAdvisor;
         }
       }
       void loadSelectedDataset();
