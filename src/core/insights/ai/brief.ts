@@ -22,12 +22,12 @@
 
 import type { InfoRow } from '../../describe.ts';
 import { extractAnyValue } from '../../format.ts';
-import type { KeyValue } from '../../otel/common.ts';
 import { spanKindName, type Span } from '../../otel/trace.ts';
 import { maskSensitiveText } from '../../privacy.ts';
 import type { SpanIndex } from '../../span-index.ts';
 import type { SpanId } from '../../span-set.ts';
 import { computeCriticalPath } from '../critical-path.ts';
+import { attributeOf } from '../shared.ts';
 import type { Insight } from '../types.ts';
 import { fitBrief } from './fit.ts';
 import type { BriefData, BriefException, BriefFinding, BriefOptions, BriefSpan, InsightBrief } from './types.ts';
@@ -79,15 +79,11 @@ function safeText(text: string, max: number): string {
   return folded.length > max ? `${folded.slice(0, max - 1)}…` : folded;
 }
 
-function attributeValue(attributes: readonly KeyValue[], key: string): string | undefined {
-  for (const attribute of attributes) if (attribute.key === key) return extractAnyValue(attribute.value);
-  return undefined;
-}
-
 /** The allow-listed attributes of a span, as text; none when nothing qualifies. */
 function briefAttributes(span: Span): Record<string, string> | undefined {
   const found: Record<string, string> = {};
-  for (const attribute of span.attributes) {
+  // OTLP JSON leaves an empty list out
+  for (const attribute of span.attributes ?? []) {
     if (!ATTRIBUTES.has(attribute.key) || attribute.key in found) continue;
     const value = extractAnyValue(attribute.value).trim();
     // The allow-list is the check on the name; sensitive parts of the value are masked like in a message
@@ -104,8 +100,8 @@ function briefAttributes(span: Span): Record<string, string> | undefined {
 function briefException(span: Span): BriefException | undefined {
   for (const event of span.events ?? []) {
     if (event.name !== 'exception') continue;
-    const type = attributeValue(event.attributes, 'exception.type');
-    const message = attributeValue(event.attributes, 'exception.message');
+    const type = attributeOf(event.attributes, 'exception.type');
+    const message = attributeOf(event.attributes, 'exception.message');
     const result = {
       ...(type ? { type: safeText(type, MAX_NAME) } : {}),
       ...(message ? { message: safeText(message, MAX_MESSAGE) } : {}),

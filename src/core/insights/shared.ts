@@ -77,9 +77,12 @@ export function mainRootRow(table: SpanTable): number {
   return best;
 }
 
-/** The text value of the attribute `key` in a list of attributes (of a span or an event); `undefined` when there is none. */
-export function attributeOf(attributes: readonly KeyValue[], key: string): string | undefined {
-  for (const attribute of attributes) {
+/**
+ * The text value of the attribute `key` in a list of attributes (of a span or an event); `undefined` when there is none.
+ * OTLP JSON leaves an empty list out, so the list may be missing.
+ */
+export function attributeOf(attributes: readonly KeyValue[] | undefined, key: string): string | undefined {
+  for (const attribute of attributes ?? []) {
     if (attribute.key === key) return extractAnyValue(attribute.value);
   }
   return undefined;
