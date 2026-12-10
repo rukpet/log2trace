@@ -9,15 +9,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <script>
-    (() => {
-      try {
-        const pref = localStorage.getItem('l2t-guide-theme') || 'auto';
-        const dark = pref === 'dark' || (pref === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.dataset.pageTheme = dark ? 'dark' : 'light';
-      } catch {}
-    })();
-  </script>
   <link rel="stylesheet" href="./guide.css">
 </head>
 <body>
@@ -42,11 +33,6 @@
     </nav>
 
     <div class="topbar-actions">
-      <div class="theme-Segment" role="group" aria-label="Page theme">
-        <button type="button" data-theme-btn="auto" aria-pressed="true">Auto</button>
-        <button type="button" data-theme-btn="light" aria-pressed="false">Light</button>
-        <button type="button" data-theme-btn="dark" aria-pressed="false">Dark</button>
-      </div>
       <a class="topbar-link topbar-link--hide-sm" href="./api/index.html">API Docs</a>
       <a class="topbar-link topbar-link--hide-sm" href="https://github.com/rukpet/log2trace" target="_blank" rel="noopener">GitHub</a>
     </div>
