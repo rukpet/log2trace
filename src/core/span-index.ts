@@ -68,6 +68,11 @@ export interface SpanIndex {
   readonly traceId: string;
   /** Total number of spans. */
   readonly size: number;
+  /**
+   * Spans read from the data, repeated ids included: more than `size` when some ids repeated (the index keeps
+   * the last span of each id). Set by {@link buildSpanIndex}; an index made by hand may leave it out.
+   */
+  readonly sourceSize?: number;
   /** All spans in depth-first pre-order, so `ordered[i].idx === i`. */
   readonly ordered: readonly IndexedSpan[];
   /** The same spans as parallel typed arrays, with exact sub-millisecond times and the tree as row arithmetic. */
@@ -93,10 +98,12 @@ export function buildSpanIndex(traceData: TraceData): SpanIndex {
   const slotOf = new Map<string, number>();
   const found: Span[] = [];
   const serviceNames: string[] = [];
+  let sourceSize = 0;
   for (const resourceSpan of traceData.resourceSpans) {
     const serviceName = extractServiceName(resourceSpan);
     for (const scopeSpan of resourceSpan.scopeSpans) {
       for (const span of scopeSpan.spans) {
+        sourceSize++;
         const slot = slotOf.get(span.spanId);
         if (slot === undefined) {
           slotOf.set(span.spanId, found.length);
@@ -176,6 +183,7 @@ export function buildSpanIndex(traceData: TraceData): SpanIndex {
     timeRange: count === 0 ? { min: 0, max: 0 } : { min, max },
     traceId,
     size: count,
+    sourceSize,
     ordered,
     table,
   };
