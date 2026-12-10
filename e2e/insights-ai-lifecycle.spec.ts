@@ -1,8 +1,10 @@
 import { expect, test, type Locator, type Page } from './support/harness.ts';
+import fs from 'node:fs';
 import { SAMPLE_TRACE } from './support/fixtures.ts';
 import { aiSection, eventsOf, insightsButton, insightsOf, mountIncident, recordEvents } from './support/insights.ts';
 
 const SLOW = '/fixtures/insights-advice-slow?delay=2500';
+const RECORDED_ANSWER = fs.readFileSync(new URL('../test/fixtures/insights/incident-answer.json', import.meta.url), 'utf8');
 
 const abortedRequests = async (page: Page, baseUrl: string): Promise<number> =>
   (await (await page.request.get(`${baseUrl}/fixtures/insights-advice-slow-aborted`)).json()) as number;
@@ -54,10 +56,50 @@ test.describe('Insights: an analysis belongs to the trace and the element it was
     // removed: the question is given up, and no answer is reported
     await aiSection(viz).locator('[data-action="rerun"]').click();
     await expect(aiSection(viz)).toHaveAttribute('data-phase', 'running');
-    await viz.evaluate((el) => el.remove());
+    // events of a detached element never reach the document: listen on the element itself, and keep it to look at afterwards
+    await viz.evaluate((el) => {
+      const kept = window as unknown as { __removed: HTMLElement & { aiAnalysis: unknown }; __removedAnswers: number };
+      kept.__removed = el as HTMLElement & { aiAnalysis: unknown };
+      kept.__removedAnswers = 0;
+      el.addEventListener('trace-analyzed', () => { kept.__removedAnswers++; });
+      el.remove();
+    });
     await expect.poll(() => abortedRequests(page, harness.baseUrl)).toBe(before + 1);
     await page.waitForTimeout(300);
     expect(await eventsOf(page, 'trace-analyzed')).toHaveLength(1);
+    expect(await page.evaluate(() => (window as unknown as { __removedAnswers: number }).__removedAnswers), 'the removed element reported an answer').toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { __removed: { aiAnalysis: unknown } }).__removed.aiAnalysis), 'the removed element kept an answer').toBeNull();
+  });
+
+  test('an answer that comes after the element was removed is dropped, even from a model that ignores the abort', async ({ page, harness }) => {
+    const viz = await mountIncident(harness);
+    await viz.evaluate((el, answer) => {
+      // a model the page asks itself, which never looks at its signal and answers when the test says so
+      const kept = window as unknown as { __answer: () => void; __removed: HTMLElement & { aiAnalysis: unknown }; __removedAnswers: number; __aborted: boolean };
+      kept.__aborted = false;
+      (el as HTMLElement & { analyzeCallback: unknown }).analyzeCallback = (_request: unknown, signal: AbortSignal): Promise<unknown> => {
+        signal.addEventListener('abort', () => { kept.__aborted = true; });
+        return new Promise((resolve) => { kept.__answer = () => resolve(JSON.parse(answer) as unknown); });
+      };
+    }, RECORDED_ANSWER);
+    await recordEvents(page, ['trace-analyzed']);
+    await analyze(viz).click();
+    await expect(aiSection(viz)).toHaveAttribute('data-phase', 'running');
+
+    await viz.evaluate((el) => {
+      const kept = window as unknown as { __removed: HTMLElement & { aiAnalysis: unknown }; __removedAnswers: number };
+      kept.__removed = el as HTMLElement & { aiAnalysis: unknown };
+      kept.__removedAnswers = 0;
+      el.addEventListener('trace-analyzed', () => { kept.__removedAnswers++; });
+      el.remove();
+    });
+    expect(await page.evaluate(() => (window as unknown as { __aborted: boolean }).__aborted), 'removing the element aborts the question').toBe(true);
+    // the model answers anyway
+    await page.evaluate(() => (window as unknown as { __answer: () => void }).__answer());
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => (window as unknown as { __removedAnswers: number }).__removedAnswers), 'the removed element reported the late answer').toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { __removed: { aiAnalysis: unknown } }).__removed.aiAnalysis), 'the removed element kept the late answer').toBeNull();
+    expect(await eventsOf(page, 'trace-analyzed')).toEqual([]);
   });
 
   test('new data clears the answer, recomputes the findings and tells the page', async ({ page, harness }) => {
@@ -88,20 +130,26 @@ test.describe('Insights: an analysis belongs to the trace and the element it was
     expect(await eventsOf(page, 'trace-analyzed')).toHaveLength(2);
   });
 
-  test('new data through data-url clears the answer too, and a question still on its way is given up and its answer ignored', async ({ page, harness }) => {
-    const viz = await mountIncident(harness, { attrs: { 'insights-advisor': SLOW } });
-    await recordEvents(page, ['trace-analyzed']);
-    const before = await abortedRequests(page, harness.baseUrl);
+  const NEW_DATA: ReadonlyArray<{ readonly how: string; readonly load: (el: HTMLElement) => unknown }> = [
+    { how: 'the data-url attribute', load: (el) => el.setAttribute('data-url', '/fixtures/trace.json') },
+    { how: 'loadTraceData()', load: (el) => (el as HTMLElement & { loadTraceData(url: string): Promise<void> }).loadTraceData('/fixtures/trace.json') },
+  ];
+  for (const { how, load } of NEW_DATA) {
+    test(`new data through ${how} clears the answer too, and a question still on its way is given up and its answer ignored`, async ({ page, harness }) => {
+      const viz = await mountIncident(harness, { attrs: { 'insights-advisor': SLOW } });
+      await recordEvents(page, ['trace-analyzed']);
+      const before = await abortedRequests(page, harness.baseUrl);
 
-    await analyze(viz).click();
-    await expect(aiSection(viz)).toHaveAttribute('data-phase', 'running');
-    await viz.evaluate((el) => (el as HTMLElement & { loadTraceData(url: string): Promise<void> }).loadTraceData('/fixtures/trace.json'));
-    await expect(aiSection(viz)).toHaveAttribute('data-phase', 'idle');
-    await expect.poll(() => abortedRequests(page, harness.baseUrl)).toBe(before + 1);
-    await page.waitForTimeout(300);
-    expect(await eventsOf(page, 'trace-analyzed')).toEqual([]);
-    await expect(viz.locator('li[data-ai="true"]')).toHaveCount(0);
-  });
+      await analyze(viz).click();
+      await expect(aiSection(viz)).toHaveAttribute('data-phase', 'running');
+      await viz.evaluate(load);
+      await expect(aiSection(viz)).toHaveAttribute('data-phase', 'idle');
+      await expect.poll(() => abortedRequests(page, harness.baseUrl)).toBe(before + 1);
+      await page.waitForTimeout(300);
+      expect(await eventsOf(page, 'trace-analyzed')).toEqual([]);
+      await expect(viz.locator('li[data-ai="true"]')).toHaveCount(0);
+    });
+  }
 
   test('changing the advisor drops the answer of the old one', async ({ harness }) => {
     const viz = await mountIncident(harness, { attrs: { 'insights-advisor': '/fixtures/insights-advice' } });

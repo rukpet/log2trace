@@ -2,9 +2,11 @@ import { clickCenter, expect, test, waterfallRows, type Locator, type Page } fro
 import { SAMPLE_TRACE } from './support/fixtures.ts';
 import { insightsButton, insightsPanel } from './support/insights.ts';
 
-/** The insights code is a file of its own next to the element (`log2trace-insights.js`, `.min.js`); the glob matches both. */
-const CHUNK = '**/log2trace-insights*.js';
-const isChunk = (url: string): boolean => /\/log2trace-insights(?:\.min)?\.js$/.test(new URL(url).pathname);
+/** The insights code is a file of its own next to the element: any file of the build that has "insights" in its name, whatever the bundler calls it. */
+const isChunk = (url: string): boolean => {
+  const { pathname } = new URL(url);
+  return pathname.startsWith('/dist/') && pathname.includes('insights');
+};
 
 /** The URLs of the insights file the page asks for, in order. */
 function watchChunkRequests(page: Page): string[] {
@@ -22,7 +24,11 @@ for (const bundle of ['dev', 'min'] as const) {
     test('a page without insights never requests the file and shows no Insights button; setting the attribute requests it once', async ({ page, harness }) => {
       const requested = watchChunkRequests(page);
       await harness.openBlank({ bundle });
-      const viz = await harness.mount({ attrs: { height: '480' }, traceData: SAMPLE_TRACE });
+      const viz = await harness.mount({
+        attrs: { height: '480' },
+        children: [{ tag: 'trace-view', attrs: { type: 'waterfall' } }, { tag: 'trace-view', attrs: { type: 'flame' } }],
+        traceData: SAMPLE_TRACE,
+      });
       await expect(waterfallRows(viz)).toHaveCount(5);
       await page.waitForTimeout(500);
 
@@ -30,9 +36,9 @@ for (const bundle of ['dev', 'min'] as const) {
       await expect(insightsButton(viz)).toBeHidden();
       await expect(insightsPanel(viz)).toHaveCount(0);
       expect(await viz.evaluate((el) => (el as HTMLElement & { insights: unknown[] }).insights)).toEqual([]);
-      // the other lazy features did not bring it in either
-      await viz.evaluate((el) => el.setAttribute('span-height', '30'));
-      await page.waitForTimeout(100);
+      // the other lazy code did not bring it in either: opening the flame view is not a reason to load the insights
+      await viz.locator('[part="tabs"] [role="tab"]', { hasText: 'Flame' }).first().click();
+      await expect(viz.locator('[part="flame"]')).toBeVisible();
       expect(requested).toEqual([]);
 
       await viz.evaluate((el) => el.setAttribute('insights', ''));
@@ -71,7 +77,7 @@ for (const bundle of ['dev', 'min'] as const) {
     test('a file that cannot be loaded shows one line, the trace still works, and a later try without the failure brings the panel', async ({ page, harness }) => {
       harness.allowConsoleErrors(); // the browser logs the failed request
       let failing = true;
-      await page.route(CHUNK, async (route) => {
+      await page.route((url) => isChunk(url.href), async (route) => {
         if (failing) await route.abort();
         else await route.continue();
       });
@@ -103,7 +109,7 @@ for (const bundle of ['dev', 'min'] as const) {
       harness.allowConsoleErrors();
       let failing = true;
       const requested = watchChunkRequests(page);
-      await page.route(CHUNK, async (route) => {
+      await page.route((url) => isChunk(url.href), async (route) => {
         if (failing) await route.abort();
         else await route.continue();
       });
@@ -122,7 +128,7 @@ for (const bundle of ['dev', 'min'] as const) {
     test('while the file is on its way the trace shows without a panel; the panel then appears', async ({ page, harness }) => {
       let release: () => void = () => undefined;
       const held = new Promise<void>((resolve) => { release = resolve; });
-      await page.route(CHUNK, async (route) => {
+      await page.route((url) => isChunk(url.href), async (route) => {
         await held;
         await route.continue();
       });
