@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>log2trace-ui — Interactive Guide: Getting Started &amp; Data Transformation</title>
+  <title>log2trace-ui — Interactive Guide: Getting Started &amp; Data</title>
   <meta name="description" content="Interactive guide for log2trace-ui: install the zero-dependency Web Component, render OpenTelemetry traces, transform structured JSON logs into spans, and classify span kinds.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -62,7 +62,7 @@
   <main class="guide-main">
     <div class="doc-header" id="overview">
       <div class="doc-eyebrow">Interactive Documentation</div>
-      <h1>Getting Started &amp; Data Transformation</h1>
+      <h1>Getting Started &amp; Data</h1>
       <p class="doc-lead">
         <code>log2trace-ui</code> is a zero-dependency Web Component that renders OpenTelemetry traces and transforms
         arbitrary structured JSON logs into interactive waterfalls, flame graphs, service maps, sequence diagrams, service lanes, and trace statistics — entirely client-side.
@@ -96,7 +96,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
          SECTION 1 — Native OpenTelemetry Traces
          ==================================================================== -->
     <section class="doc-section" id="otel-traces">
-      <h2><span class="sec-num">1</span>Native OpenTelemetry Traces</h2>
+      <h2><span class="sec-num" aria-hidden="true">1</span>Native OpenTelemetry Traces</h2>
       <p class="doc-prose">
         Point <code>data-url</code> at any standard <a href="https://opentelemetry.io/docs/specs/otlp/" target="_blank" rel="noopener">OTLP JSON</a>
         endpoint (<code>{ resourceSpans: [...] }</code>) or assign it directly to <code>.traceData</code>. Switch between sample traces below —
@@ -164,7 +164,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
          SECTION 2 — Log-to-Trace Transformation (Fintech Settlement Logs)
          ==================================================================== -->
     <section class="doc-section" id="log-transform">
-      <h2><span class="sec-num">2</span>Transforming Raw Logs into Traces</h2>
+      <h2><span class="sec-num" aria-hidden="true">2</span>Transforming Raw Logs into Traces</h2>
       <p class="doc-prose">
         Pass raw JSON logs in your native schema (shown below with a 3-trace <strong>Card Settlement &amp; Fraud Pipeline</strong> dataset
         in <code>./data/fintech-logs.json</code>). Dot-paths such as <code>trace.id</code> and <code>service.name</code> map log fields to OTel spans,
@@ -312,7 +312,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
          SECTION 3 — Span-Kind Classification Rules
          ==================================================================== -->
     <section class="doc-section" id="span-kind-rules">
-      <h2><span class="sec-num">3</span>Span-Kind Classification Rules</h2>
+      <h2><span class="sec-num" aria-hidden="true">3</span>Span-Kind Classification Rules</h2>
       <p class="doc-prose">
         <code>&lt;span-kind-rule&gt;</code> children inspect raw log fields during transformation and assign OpenTelemetry
         <code>SpanKind</code> values, driving bar colors and RPC semantics across all six views.
@@ -375,7 +375,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
          SECTION 4 — Headless Core Pipeline
          ==================================================================== -->
     <section class="doc-section" id="headless-core">
-      <h2><span class="sec-num">4</span>Headless Core Pipeline (<code>log2trace-ui/core</code>)</h2>
+      <h2><span class="sec-num" aria-hidden="true">4</span>Headless Core Pipeline (<code>log2trace-ui/core</code>)</h2>
       <p class="doc-prose">
         Run log transformation, typed-array span indexing, or filter compilation inside a Web Worker, Node.js backend,
         or CLI without any DOM dependency by importing from <code>log2trace-ui/core</code>.
@@ -404,6 +404,8 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
             <button type="button" class="copy-btn">Copy</button>
           </div>
           <pre class="code-pre" id="core-pre-usage"><code data-lang="javascript">import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';
+
+const fintechLogs = await (await fetch('./data/fintech-logs.json')).json();
 
 // 1. Convert structured JSON logs into standard OTLP TraceData
 const traceData = transformLogs(fintechLogs, {
@@ -536,7 +538,7 @@ console.log({ spans: index.size, roots: index.roots.length, services: index.tabl
         codeLabel.textContent = `HTML — Declarative OTel Trace (${URL_MAP[ds]})`;
         setCodeBlock(
           codeEl,
-          `<trace-visualizer data-url="${URL_MAP[ds]}"${legendAttr}>${viewsMarkup}</trace-visualizer>\n\n<script type="module" src="./dist/log2trace.min.js"><\/script>`,
+          `<trace-visualizer data-url="${URL_MAP[ds]}"${legendAttr}>${viewsMarkup}</trace-visualizer>\n\n<script type="module" src="https://unpkg.com/log2trace-ui/dist/log2trace.min.js"><\/script>`,
           'html',
         );
       } else {

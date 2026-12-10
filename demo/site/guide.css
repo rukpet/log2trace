@@ -375,6 +375,12 @@ kbd {
 
 .doc-section {
   margin-bottom: 3.75rem;
+}
+
+/* Keep a section linked from a URL fragment or the contents below the sticky top bar. */
+.doc-section,
+.doc-header[id],
+.guide-main h3[id] {
   scroll-margin-top: calc(var(--g-topbar-h) + 1.25rem);
 }
 
@@ -1231,6 +1237,11 @@ textarea:focus-visible {
 }
 
 @media (max-width: 960px) {
+  /* The top bar wraps onto two rows here: brand and actions, then the page tabs. */
+  :root {
+    --g-topbar-h: 96px;
+  }
+
   .topbar {
     height: auto;
   }
@@ -1260,11 +1271,11 @@ textarea:focus-visible {
   .sidebar-toc {
     display: none;
     position: fixed;
-    top: 96px;
+    top: var(--g-topbar-h);
     left: 0;
     right: 0;
     height: auto;
-    max-height: calc(100vh - 96px);
+    max-height: calc(100vh - var(--g-topbar-h));
     z-index: 90;
     background: var(--g-bg-elevated);
     border-right: 0;

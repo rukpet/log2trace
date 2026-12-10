@@ -44,7 +44,7 @@
   <aside class="sidebar-toc" id="sidebar-toc" aria-label="On this page">
     <div class="toc-heading">Automatic Mapping</div>
     <ul class="toc-list">
-      <li><a href="#auto-mapping">1. Mapping Inferred from the Logs</a></li>
+      <li><a href="#auto-mapping">Mapping Inferred from the Logs</a></li>
     </ul>
   </aside>
 
@@ -60,7 +60,7 @@
     </div>
 
     <section class="doc-section" id="auto-mapping">
-      <h2><span class="sec-num">1</span>Mapping Inferred from the Logs (<code>auto-mapping</code>)</h2>
+      <h2>Mapping Inferred from the Logs (<code>auto-mapping</code>)</h2>
       <p class="doc-prose">
         Leave the field attributes out and add <code>auto-mapping</code>: the element works out the mapping from the values in the logs
         and draws the trace at once. Click <strong>Mapping</strong> in the toolbar to see, for each role, the field it chose, who chose it
@@ -89,9 +89,8 @@
 
         <div class="code-panel">
           <div class="code-bar">
-            <div class="code-tabs" role="tablist">
-              <button type="button" class="is-active" role="tab" aria-selected="true">Setup Code</button>
-            </div>
+            <span>HTML — Setup Code</span>
+            <button type="button" class="copy-btn">Copy</button>
           </div>
           <pre class="code-pre"><code id="auto-map-code" data-lang="html">&lt;trace-visualizer data-url="./data/fintech-logs.json" auto-mapping&gt;&lt;/trace-visualizer&gt;
 
@@ -151,7 +150,7 @@
       </a>
       <a class="pager-link pager-link--next" href="./views.html">
         <span class="pager-dir">Next &rarr;</span>
-        <span class="pager-title">Views, Visual Setups &amp; Theming</span>
+        <span class="pager-title">Views &amp; Theming</span>
       </a>
     </nav>
 

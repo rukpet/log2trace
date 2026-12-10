@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>log2trace-ui — Interactive Guide: Filtering &amp; External Data Sources</title>
+  <title>log2trace-ui — Interactive Guide: Filtering &amp; Sources</title>
   <meta name="description" content="Configure client-side local filters, wildcard search, span vs. log event targets on structured fintech logs, auto-populated dropdowns, multiselects, datetime ranges, and server-side external filters with fetchCallback.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -60,7 +60,7 @@
   <main class="guide-main">
     <div class="doc-header">
       <div class="doc-eyebrow">Data &amp; Filtering</div>
-      <h1>Filtering &amp; External Data Sources</h1>
+      <h1>Filtering &amp; Sources</h1>
       <p class="doc-lead">
         Add declarative <code>&lt;trace-filter&gt;</code> children to build an interactive filter bar above the views.
         Combine instant client-side predicates (<code>source="local"</code>) across span attributes and raw log events
@@ -72,7 +72,7 @@
          SECTION 1 — Local Filter Controls
          ==================================================================== -->
     <section class="doc-section" id="local-filters">
-      <h2><span class="sec-num">1</span>Local Filter Controls (<code>source="local"</code>)</h2>
+      <h2><span class="sec-num" aria-hidden="true">1</span>Local Filter Controls (<code>source="local"</code>)</h2>
       <p class="doc-prose">
         Local filters compile into a single client-side predicate with AND semantics and write a <code>SpanMask</code> into the shared store —
         Waterfall highlights matching rows, Flame Graph, Service Map, and Sequence Diagram dim elements with zero matching spans,
@@ -130,7 +130,7 @@
          SECTION 2 — Span Target vs. Log Event Target
          ==================================================================== -->
     <section class="doc-section" id="span-vs-log-target">
-      <h2><span class="sec-num">2</span>Span Target vs. Log Event Target (<code>target="log"</code>)</h2>
+      <h2><span class="sec-num" aria-hidden="true">2</span>Span Target vs. Log Event Target (<code>target="log"</code>)</h2>
       <p class="doc-prose">
         When <code>transformLogs()</code> groups multiple log lines into one span, each raw log record is kept as an OTel <code>Event</code> on that span.
         Setting <code>target="span"</code> (default) matches span-level attributes, whereas <code>target="log"</code> inspects every underlying event —
@@ -198,7 +198,7 @@
          SECTION 3 — External Filters & Custom fetchCallback
          ==================================================================== -->
     <section class="doc-section" id="external-filters">
-      <h2><span class="sec-num">3</span>External Filters &amp; <code>fetchCallback</code></h2>
+      <h2><span class="sec-num" aria-hidden="true">3</span>External Filters &amp; <code>fetchCallback</code></h2>
       <p class="doc-prose">
         Filters with <code>source="external"</code> push query parameters to your backend instead of filtering already-loaded spans.
         Assign <code>el.fetchCallback = async (url, filters) =&gt; ...</code> to query your own API, database gateway, or log search endpoint
@@ -279,7 +279,7 @@
          SECTION 4 — Filter Attribute Reference
          ==================================================================== -->
     <section class="doc-section" id="filter-reference">
-      <h2><span class="sec-num">4</span><code>&lt;trace-filter&gt;</code> Attribute Reference</h2>
+      <h2><span class="sec-num" aria-hidden="true">4</span><code>&lt;trace-filter&gt;</code> Attribute Reference</h2>
       <div class="ref-table-wrap">
         <table class="ref-table">
           <thead>
@@ -334,11 +334,11 @@
     <nav class="page-pager" aria-label="Guide pagination">
       <a class="pager-link" href="./views.html">
         <span class="pager-dir">&larr; Previous</span>
-        <span class="pager-title">Visual Setups, Views &amp; Theming</span>
+        <span class="pager-title">Views &amp; Theming</span>
       </a>
       <a class="pager-link pager-link--next" href="./api.html">
         <span class="pager-dir">Next &rarr;</span>
-        <span class="pager-title">Events, Programmatic API &amp; States</span>
+        <span class="pager-title">Events &amp; API</span>
       </a>
     </nav>
 
