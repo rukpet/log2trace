@@ -114,15 +114,16 @@ export function sensitiveName(path: string): boolean {
  * it; the replacements are words in angle brackets so a reader (and a model) can tell something was removed.
  */
 const TEXT_MASKS: readonly (readonly [RegExp, string])[] = [
-  // a URL says where and often whom (paths with user names, query strings with tokens): none of it is needed
-  [/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '<url>'],
-  // a query string in a path or span name (`GET /search?q=alice%40corp.com`)
-  [/\?[^\s"'<>#=]+=[^\s"'<>#]*/g, '?<query>'],
+  // a URL says where and often whom (paths with user names, query strings with tokens): none of it is needed.
+  // It stops at a backtick and does not take the punctuation after it (`see https://x.io/a).` keeps `).`)
+  [/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]*[^\s"'<>`)\]}.,;:!?]/gi, '<url>'],
+  // a query string in a path or span name (`GET /search?q=alice%40corp.com`), up to a backtick or a closing bracket
+  [/\?[^\s"'<>#=`]+=[^\s"'<>#`)\]}]*/g, '?<query>'],
   [/\bbearer\s+[A-Za-z0-9._~+/=-]+/gi, '<token>'],
   [/\bbasic\s+[A-Za-z0-9._~+/=-]{6,}/gi, '<token>'],
   [/\beyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}/g, '<token>'],
   // `password=…`, also with a prefix (`access_token=`, `client_secret:`, `mypassword=`)
-  [/(?<![A-Za-z0-9])([A-Za-z0-9_.-]*?(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|apikey|authorization|auth|cookie|session(?:[-_]?id)?|credentials?|jwt|sig|signature|otp)["']?\s*[=:]\s*["']?)[^\s"',;&]+/gi, '$1<secret>'],
+  [/(?<![A-Za-z0-9])([A-Za-z0-9_.-]*?(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|apikey|authorization|auth|cookie|session(?:[-_]?id)?|credentials?|jwt|sig|signature|otp)["']?\s*[=:]\s*["']?)[^\s"',;&`)\]}]+/gi, '$1<secret>'],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g, '<email>'],
   [/\bAKIA[0-9A-Z]{16}\b/g, '<token>'],
   [/\b(?:sk|pk|rk|tok|key|ghp|gho|xox[abp]|akia)[-_][A-Za-z0-9_-]{6,}/gi, '<token>'],

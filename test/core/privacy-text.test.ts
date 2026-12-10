@@ -16,6 +16,15 @@ test('privacy: URLs and query strings are masked', () => {
   assert.equal(maskSensitiveText('Is the service down?'), 'Is the service down?');
 });
 
+test('privacy: a URL, a query or a secret inside quotes or brackets leaves the closing mark', () => {
+  assert.equal(maskSensitiveText('`GET /checkout?email=alice@corp.com` failed'), '`GET /checkout?<query>` failed');
+  assert.equal(maskSensitiveText('called `https://api.example.com/u/jsmith` twice'), 'called `<url>` twice');
+  assert.equal(maskSensitiveText('(see https://status.example.com/incidents/42).'), '(see <url>).');
+  assert.equal(maskSensitiveText('[GET /a?id=7] and {token=abc}'), '[GET /a?<query>] and {token=<secret>}');
+  assert.equal(maskSensitiveText('`token=abc` was sent'), '`token=<secret>` was sent');
+  assert.equal(maskSensitiveText('GET /items?filter[name]=alice'), 'GET /items?<query>', 'brackets in a key are still part of the query');
+});
+
 test('privacy: secret pairs are masked, also with a prefix', () => {
   assert.equal(maskSensitiveText('refresh_token: qwe123; client_secret=zzz9'), 'refresh_token: <secret>; client_secret=<secret>');
   assert.equal(maskSensitiveText('mypassword=hunter2 jwt=abc.def.ghi'), 'mypassword=<secret> jwt=<secret>');
