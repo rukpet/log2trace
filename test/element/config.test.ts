@@ -135,3 +135,19 @@ test('<trace-view> children are read in document order, trimmed, and invalid one
     { type: 'sequence', active: false },
   ]);
 });
+
+test('insights: absent is off, present and empty is every detector, a list names the detectors', () => {
+  const read = (attributes: Record<string, string>) => readConfig(new FakeSource('trace-visualizer', attributes));
+  assert.equal('insights' in read({}), false);
+  assert.equal(read({ insights: '' }).insights, true);
+  assert.equal(read({ insights: ' , ' }).insights, true, 'only separators is the same as nothing');
+  assert.deepEqual(read({ insights: 'errors,retries' }).insights, ['errors', 'retries']);
+  assert.deepEqual(read({ insights: ' errors , critical-path  data-quality ' }).insights, ['errors', 'critical-path', 'data-quality']);
+});
+
+test('insights-advisor is read as it is, and the config property wins over the attributes', () => {
+  const config = readConfig(new FakeSource('trace-visualizer', { insights: '', 'insights-advisor': '/api/insights-advice' }));
+  assert.equal(config.insightsAdvisor, '/api/insights-advice');
+  assert.equal(readConfig(new FakeSource('trace-visualizer', {})).insightsAdvisor, undefined);
+  assert.deepEqual(mergeConfig(config, { insights: ['errors'], insightsAdvisor: 'chrome' }), { insights: ['errors'], insightsAdvisor: 'chrome' });
+});

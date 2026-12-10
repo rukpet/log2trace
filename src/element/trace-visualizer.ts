@@ -39,6 +39,7 @@ import {
   type TraceStore,
   type TransformConfig,
 } from '../core/index.ts';
+import type { AiAnalysis, Insight } from '../core/insights/index.ts';
 import type { MappingResult } from '../core/mapping/index.ts';
 import type { SpanIndex } from '../core/span-index.ts';
 import * as a11yStyles from '../kit/a11y.css.ts';
@@ -60,6 +61,8 @@ import {
 import type { ViewOptions } from '../kit/view-options.ts';
 import { DetailPanel } from '../shell/detail.ts';
 import type { FilterBar } from '../shell/filter/filter-bar.ts';
+import { createInsightsButton, type InsightsButton } from '../shell/insights-button.ts';
+import type { InsightsPanel } from '../shell/insights/panel.ts';
 import { createLegend } from '../shell/legend.ts';
 import { wasInferred } from '../shell/mapping-model.ts';
 import { createCopyAttributes, createMappingButton, type MappingButton } from '../shell/mapping-panel.ts';
@@ -74,6 +77,9 @@ import { isTransformReady, kindColorOverrides, mergeConfig, readConfig, readView
 import { fetchJson, indexLogs, indexPayload, needsMappingApi, payloadToIndex } from './data-source.ts';
 import { FilterController } from './filter-controller.ts';
 import { filterBarLoader } from './filter-loader.ts';
+import type { AnalyzeCallback } from './insights-host.ts';
+import { InsightsController } from './insights-controller.ts';
+import { insightsLoader } from './insights-loader.ts';
 import { MappingCodeError, mappingLoader } from './mapping-loader.ts';
 import { MappingError, MappingState, TRANSFORM_KEYS, allRolesSet, mappingSource, missingMappingFallback, needsInference, type MappingChange } from './mapping-state.ts';
 import * as styles from './element.css.ts';
@@ -120,7 +126,7 @@ const OBSERVED = [
   'trace-id-field', 'span-group-fields', 'span-name-field', 'service-name-field', 'timestamp-field',
   'end-time-field', 'parent-span-id-field', 'parent-span-lookup-fields', 'span-id-field', 'status-code-field', 'default-span-kind',
   'height', 'span-height', 'span-padding', 'gutter-width', 'show-legend', 'full-width', 'detail-panel-width',
-  'kind-colors', 'color-scheme', 'auto-fetch', 'auto-mapping', 'mapping-advisor',
+  'kind-colors', 'color-scheme', 'auto-fetch', 'auto-mapping', 'mapping-advisor', 'insights', 'insights-advisor',
 ];
 
 /** The attributes that say how logs map to spans, and `auto-mapping`. */
@@ -169,6 +175,17 @@ export class TraceVisualizerElement extends HTMLElement {
   private readonly detail: DetailPanel;
   private readonly filters: FilterController<FilterBar>;
   private readonly mappingButton: MappingButton;
+  private readonly insightsButton: InsightsButton;
+  /** The row of the panels and the stage: the insights panel goes in it before the stage, when its code has arrived. */
+  private readonly body: HTMLElement;
+  private readonly insightsController: InsightsController<InsightsPanel>;
+  /** The insights panel while it exists, and whether the page wants it showing (the button toggles it; it starts open). */
+  private insightsPanel: InsightsPanel | null = null;
+  private insightsOpen = true;
+  private insightsButtonShown = false;
+  private analyzeCallbackValue: AnalyzeCallback | null = null;
+  /** The line shown with the bar's notice while the insights code could not be loaded. */
+  private insightsNotice: HTMLElement | null = null;
   /** The mapping inference chose for the logs on screen, and when to choose again. */
   private readonly mappingState = new MappingState(
     (result, change) => this.mappingChanged(result, change),
@@ -247,6 +264,7 @@ export class TraceVisualizerElement extends HTMLElement {
       onReturn: () => this.active?.view.focus?.(),
     });
     this.mappingButton = createMappingButton(() => (this.showingMapping ? this.closeMapping() : this.openMapping()));
+    this.insightsButton = createInsightsButton(() => this.toggleInsights());
     this.tabs = createViewTabs((id) => { this.view = id; }, panelId);
     this.toolbarSlot = h('div', { class: styles.toolbarSlot });
 
@@ -273,9 +291,48 @@ export class TraceVisualizerElement extends HTMLElement {
       filterBarLoader(this.shadow),
     );
 
-    this.shadow.append(
-      h('div', { class: styles.root, part: 'root' }, this.tabs.element, this.toolbarSlot, h('div', { class: styles.body }, this.stage, this.detail.element)),
+    this.insightsController = new InsightsController<InsightsPanel>(
+      {
+        store: this.shared,
+        config: () => this.config,
+        analyzeCallback: () => this.analyzeCallbackValue,
+        dispatch: (type, detail) => this.emit(type, detail),
+        // the panel is a file of its own: it goes in front of the stage when it arrives
+        panelReady: (panel) => {
+          this.insightsPanel = panel;
+          this.body.insertBefore(panel.element, this.stage);
+          this.syncInsightsPanel();
+        },
+        panelGone: () => {
+          this.insightsPanel = null;
+          this.insightsOpen = true; // the next time the feature turns on, the panel starts open
+        },
+        buttonChanged: (count, severity, visible) => {
+          this.insightsButton.set(count, severity);
+          this.insightsButtonShown = visible;
+          this.syncInsightsPanel();
+        },
+        reveal: (id) => this.active?.view.reveal?.(id),
+        focusView: () => this.active?.view.focus?.(),
+        // the page is not told (it hears `insight-selected`), but a screen reader is: the user chose this in the panel
+        selecting: (run) => {
+          this.apiSelecting = true;
+          try {
+            run();
+          } finally {
+            this.apiSelecting = false;
+          }
+          const primary = this.shared.state.selection.primary;
+          const name = primary === null ? undefined : this.shared.state.data.index.spans.get(primary)?.span.name;
+          if (name !== undefined) this.live.textContent = `Selected ${name}`;
+        },
+        statusChanged: () => this.renderStatus(),
+      },
+      insightsLoader(this.shadow),
     );
+
+    this.body = h('div', { class: styles.body }, this.stage, this.detail.element);
+    this.shadow.append(h('div', { class: styles.root, part: 'root' }, this.tabs.element, this.toolbarSlot, this.body));
 
     this.shared.subscribe((change) => this.onStoreChange(change));
     // Choosing the span that is selected already changes nothing in the store, but it brings back its details.
@@ -423,6 +480,46 @@ export class TraceVisualizerElement extends HTMLElement {
   /** Set or clear (`null`) the external-filter data fetch callback. */
   set fetchCallback(callback: FetchCallback | null) {
     this.fetchCallbackValue = callback;
+  }
+
+  /** The findings about the loaded trace; empty while `insights` is off or its code has not loaded. Follows `insights-changed`. */
+  get insights(): readonly Insight[] {
+    return this.insightsController.insights;
+  }
+
+  /** The last answer of the model for the loaded trace (a failure included, see `error`), or `null`. Follows `trace-analyzed`. */
+  get aiAnalysis(): AiAnalysis | null {
+    return this.insightsController.aiAnalysis;
+  }
+
+  /**
+   * Ask the model about the loaded trace, as the "AI analysis" button does (one at a time: a running analysis is
+   * returned). Resolves with the answer, a failure included (`error` says why), or `null` when nothing was asked:
+   * `insights` is off, there is no model or no trace, or the analysis was cancelled or the trace replaced. Never rejects.
+   */
+  analyzeTrace(): Promise<AiAnalysis | null> {
+    return this.insightsController.analyze();
+  }
+
+  /**
+   * Select the spans of a finding (a rule finding's id such as `retry:inc-att-1-c`, or the model's `ai:2`) and bring the
+   * main one into view in the active view. Fires `insight-selected`.
+   *
+   * @returns `false` when there is no such finding.
+   */
+  focusInsight(id: string): boolean {
+    return this.insightsController.focusInsight(id);
+  }
+
+  /** The model for the insights analysis, a function that takes the request and an abort signal and resolves with the answer. Overrides `insights-advisor`; no attribute. */
+  get analyzeCallback(): AnalyzeCallback | null {
+    return this.analyzeCallbackValue;
+  }
+
+  /** Set or clear (`null`) the model. A new one counts as another model: a running analysis is aborted and its answer dropped. */
+  set analyzeCallback(callback: AnalyzeCallback | null) {
+    this.analyzeCallbackValue = callback;
+    if (this.connected !== null) this.insightsController.configure();
   }
 
   /** The shared store: selection, collapse and filter state, and the loaded trace. Experimental. */
@@ -588,7 +685,9 @@ export class TraceVisualizerElement extends HTMLElement {
     // elsewhere, reorder) disconnects and reconnects in the same task, so wait a microtask and keep the
     // question when the element is back.
     queueMicrotask(() => {
-      if (!this.isConnected) this.mappingState.cancel();
+      if (this.isConnected) return;
+      this.mappingState.cancel();
+      this.insightsController.dispose(); // the insights analysis too: its answer belongs to a trace that is no longer shown
     });
     this.unmount();
   }
@@ -861,7 +960,7 @@ export class TraceVisualizerElement extends HTMLElement {
     const view = definition.create();
     this.active = { definition, view };
     view.mount(this.surface, this.viewContext(definition));
-    this.toolbar = createToolbar(view.commands(), [this.legend, this.mappingButton.element]);
+    this.toolbar = createToolbar(view.commands(), [this.legend, this.mappingButton.element, this.insightsButton.element]);
     this.toolbarSlot.replaceChildren(this.toolbar.element);
     this.tabs.setActive(id);
     this.syncLegend();
@@ -891,7 +990,7 @@ export class TraceVisualizerElement extends HTMLElement {
     if (!this.selectionWhenHidden.has(id)) this.selectionWhenHidden.set(id, this.shared.state.selection.primary);
     this.surface.replaceChildren(createViewNotice({ kind: 'loading', text: 'Loading view…' }));
     // the toolbar row keeps its place (legend and Mapping button; the view's own buttons come with it)
-    this.toolbar = createToolbar([], [this.legend, this.mappingButton.element]);
+    this.toolbar = createToolbar([], [this.legend, this.mappingButton.element, this.insightsButton.element]);
     this.toolbarSlot.replaceChildren(this.toolbar.element);
     this.tabs.setActive(id);
     this.syncLegend();
@@ -941,6 +1040,7 @@ export class TraceVisualizerElement extends HTMLElement {
     this.applyKindColors(config.kindColors);
     this.active?.view.optionsChanged();
     this.filters.configure();
+    this.insightsController.configure();
   }
 
   private applyHeight(height: number | undefined): void {
@@ -1064,6 +1164,25 @@ export class TraceVisualizerElement extends HTMLElement {
     this.detail.show(`mapping:${this.mappingVersion}`, api.describeMapping(result), { label: 'Mapping', actions });
   }
 
+  // ---------------------------------------------------------------------------
+  // Insights
+  // ---------------------------------------------------------------------------
+
+  /** The Insights button: show the panel, or hide it. Showing it puts the keyboard focus in it. */
+  private toggleInsights(): void {
+    this.insightsOpen = !this.insightsOpen;
+    this.syncInsightsPanel();
+    if (this.insightsOpen) this.insightsController.focusPanel();
+  }
+
+  /** The panel and the button show what the controller says: the button when there is a trace to talk about, the panel when it is also open. */
+  private syncInsightsPanel(): void {
+    const shown = this.insightsButtonShown && this.insightsOpen;
+    this.insightsButton.setVisible(this.insightsButtonShown);
+    this.insightsButton.setExpanded(shown);
+    if (this.insightsPanel !== null) this.insightsPanel.element.hidden = !shown;
+  }
+
   private emit(type: string, detail: unknown): void {
     this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
   }
@@ -1075,6 +1194,7 @@ export class TraceVisualizerElement extends HTMLElement {
   private onStoreChange(change: ChangeSet): void {
     this.active?.view.update(change);
     if (touches(change, Slice.Data)) this.filters.refresh();
+    this.insightsController.storeChanged(change);
     if (touches(change, Slice.Data | Slice.Filter | Slice.Collapse)) {
       this.renderStatus();
       if (touches(change, Slice.Filter)) this.announceMatches();
@@ -1145,8 +1265,24 @@ export class TraceVisualizerElement extends HTMLElement {
     if (this.barNotice.textContent !== error) this.barNotice.textContent = error;
   }
 
+  /** A line in front of the tabs while the insights code could not be loaded; the data and the views keep working. */
+  private syncInsightsNotice(): void {
+    const error = this.insightsController.loadError;
+    if (error === null) {
+      this.insightsNotice?.remove();
+      this.insightsNotice = null;
+      return;
+    }
+    if (this.insightsNotice === null) {
+      this.insightsNotice = h('div', { class: styles.barNotice, role: 'alert', 'data-notice': 'insights' });
+      this.tabs.element.before(this.insightsNotice);
+    }
+    if (this.insightsNotice.textContent !== error) this.insightsNotice.textContent = error;
+  }
+
   private renderStatus(): void {
     this.syncBarNotice();
+    this.syncInsightsNotice();
     const status = this.status();
     const key = status === null ? '' : `${status.kind}|${status.text}|${status.detail ?? ''}`;
     if (key === this.statusKey) return;

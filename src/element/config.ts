@@ -49,6 +49,20 @@ export interface TraceVisualizerConfig extends Partial<TransformConfig> {
    * Real values of short categorical fields are sent to it.
    */
   mappingAdvisor?: string;
+  /**
+   * Turn on the insights panel: findings about the loaded trace, and an AI analysis when a model is set.
+   * `true` runs every detector; a list names the detectors to run (`errors`, `critical-path`, `retries`,
+   * `data-quality`). Without it the page downloads none of the insights code. As an attribute: present
+   * and empty is `true`, otherwise a list separated by commas or spaces.
+   */
+  insights?: readonly string[] | true;
+  /**
+   * The model the insights panel asks for an AI analysis, only when the user presses the button. `chrome`
+   * is the model built into Chrome; any other value is the URL of an endpoint that takes the analysis
+   * request (`{ prompt, schema, brief }`). The `analyzeCallback` property overrides it. A brief of the
+   * trace (names, durations, masked messages of some spans) is sent to it.
+   */
+  insightsAdvisor?: string;
 }
 
 /** What can be read from: an element, or anything shaped like one. */
@@ -108,6 +122,16 @@ function parseFilter(el: AttributeSource): FilterFieldConfig | null {
     width: parseInt(el.getAttribute('width') || '300', 10),
     autoRange: el.hasAttribute('auto-range'),
   };
+}
+
+/**
+ * The `insights` attribute: absent is `undefined` (off), present and empty (or only separators) is
+ * `true` (every detector), otherwise the names, split at commas and spaces, with the empty ones dropped.
+ */
+export function insightsFrom(value: string | null): readonly string[] | true | undefined {
+  if (value === null) return undefined;
+  const names = value.split(/[\s,]+/).filter((name) => name !== '');
+  return names.length === 0 ? true : names;
 }
 
 /** Read the attributes and the `<trace-filter>` and `<span-kind-rule>` children of an element. */
@@ -180,6 +204,8 @@ export function readConfig(source: AttributeSource): TraceVisualizerConfig {
   set('autoFetch', bool('auto-fetch'));
   set('autoMapping', bool('auto-mapping'));
   set('mappingAdvisor', str('mapping-advisor'));
+  set('insights', insightsFrom(source.getAttribute('insights')));
+  set('insightsAdvisor', str('insights-advisor'));
   return config;
 }
 
