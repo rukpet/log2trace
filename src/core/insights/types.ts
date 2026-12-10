@@ -52,9 +52,9 @@ export interface DetectOptions {
   /** Detectors to run; all of {@link INSIGHT_DETECTORS} when omitted. Unknown names are ignored. */
   readonly detectors?: readonly InsightDetector[];
   /**
-   * Number of spans in the source data before the index merged repeated span ids
-   * (the index keeps the last span of each id, so it cannot count them itself).
-   * When given and larger than `index.size`, data quality reports duplicate ids.
+   * Number of spans in the source data before the index merged repeated span ids. Defaults to
+   * `index.sourceSize`, which `buildSpanIndex` sets, so it is only needed for an index made some other way
+   * or to override what the index says. When larger than `index.size`, data quality reports duplicate ids.
    */
   readonly sourceSpanCount?: number;
 }

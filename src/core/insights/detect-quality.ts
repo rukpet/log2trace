@@ -26,7 +26,8 @@ const MAX_EXAMPLES = 5;
  * Check the trace for signs that its data is incomplete or malformed.
  *
  * @param index - The trace.
- * @param options - `sourceSpanCount` enables the duplicate-id check.
+ * @param options - `sourceSpanCount` overrides the number of spans read from the data that the duplicate-id check
+ *   compares with (`index.sourceSize` by default).
  * @returns The findings, all of severity `warning` except the orphan root (`info`).
  */
 export function detectDataQuality(index: SpanIndex, options: DetectOptions = {}): Insight[] {
@@ -35,7 +36,7 @@ export function detectDataQuality(index: SpanIndex, options: DetectOptions = {})
   insights.push(...rootFindings(index));
   const negative = negativeDurations(index);
   if (negative) insights.push(negative);
-  const duplicates = duplicateIds(index, options.sourceSpanCount);
+  const duplicates = duplicateIds(index, options.sourceSpanCount ?? index.sourceSize);
   if (duplicates) insights.push(duplicates);
   const outside = outsideParent(index);
   if (outside) insights.push(outside);
