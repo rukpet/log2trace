@@ -115,6 +115,39 @@ test('tryParseTimestampNano agrees with the transform on parsable values and giv
   }
 });
 
+test('tryParseTimestampNano reads slash dates day-first in UTC whatever the day and local zone', () => {
+  const nanos = (y: number, mo: number, d: number, h: number, mi: number, s: number, ms: number): bigint =>
+    BigInt(Date.UTC(y, mo - 1, d, h, mi, s, ms)) * 1_000_000n;
+  const cases: Array<[string, bigint]> = [
+    ['10/12/2026 23:00:01.250', nanos(2026, 12, 10, 23, 0, 1, 250)],     // day <= 12: 10 December, not 12 October
+    ['01/02/2026 04:30:29.531', nanos(2026, 2, 1, 4, 30, 29, 531)],
+    ['1/2/2026 04:30:29', nanos(2026, 2, 1, 4, 30, 29, 0)],
+    ['10/12/2026 11:15:00.5 PM', nanos(2026, 12, 10, 23, 15, 0, 500)],   // day <= 12 with AM/PM
+    ['05/06/2026 12:00:00.000 AM', nanos(2026, 6, 5, 0, 0, 0, 0)],
+    ['26/02/2026 05:37:21.148 AM', nanos(2026, 2, 26, 5, 37, 21, 148)],  // day > 12 with AM/PM
+    ['26/02/2026 05:37:21.148', nanos(2026, 2, 26, 5, 37, 21, 148)],     // day > 12 without
+    ['31/12/2026 12:30:00 PM', nanos(2026, 12, 31, 12, 30, 0, 0)],
+  ];
+  const zone = process.env.TZ;
+  try {
+    for (const tz of ['UTC', 'America/New_York', 'Asia/Tokyo']) {
+      process.env.TZ = tz;
+      for (const [value, expected] of cases) assert.equal(tryParseTimestampNano(value), expected, `${value} in ${tz}`);
+      // A day-first shape with an impossible month is not re-read month-first.
+      assert.equal(tryParseTimestampNano('05/13/2026 10:00:00'), undefined, tz);
+      // ISO and epoch inputs are unchanged.
+      assert.equal(tryParseTimestampNano('2026-01-15T10:00:00.025'), 1_768_471_200_025_000_000n, tz);
+      assert.equal(tryParseTimestampNano('2026-01-15T10:00:00.025Z'), 1_768_471_200_025_000_000n, tz);
+      assert.equal(tryParseTimestampNano('2026-01-15T12:00:00.025+02:00'), 1_768_471_200_025_000_000n, tz);
+      assert.equal(tryParseTimestampNano('1700000000123'), 1_700_000_000_123_000_000n, tz);
+      assert.equal(tryParseTimestampNano(1_700_000_000_123_456), 1_700_000_000_123_456_000n, tz);
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
 test('transformLogs keeps reading an unparsable timestamp as 0', () => {
   const traceData = transformLogs([{ id: 't1', svc: 's', op: 'a', ts: 'not a time' }], {
     traceIdField: 'id', serviceNameField: 'svc', spanNameField: 'op', timestampField: 'ts',
