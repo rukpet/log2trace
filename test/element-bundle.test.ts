@@ -99,6 +99,12 @@ test('the inference is in the mapping file only; the element holds just the smal
   }
 });
 
+test('the insight detectors are in no file of the element: they are the log2trace-ui/insights entry', () => {
+  for (const result of [element, chunk, filtersChunk, ...Object.values(viewChunks)]) {
+    assert.deepEqual(sources(jsOutput(result.metafile)).filter((file) => file.includes('core/insights/')), []);
+  }
+});
+
 test('the filter bar is in the filters file only; the element keeps the filter model and the rules', () => {
   const inElement = sources(jsOutput(element.metafile));
   assert.deepEqual(inElement.filter((file) => file.includes('shell/filter/')), [], 'no source of the bar is in the element');

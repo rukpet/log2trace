@@ -18,6 +18,10 @@
     "./mapping": {
       "types": "./dist/core/mapping/index.d.ts",
       "import": "./dist/mapping.js"
+    },
+    "./insights": {
+      "types": "./dist/core/insights/index.d.ts",
+      "import": "./dist/insights.js"
     }
   },
   "sideEffects": [
