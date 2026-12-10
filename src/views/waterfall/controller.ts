@@ -20,7 +20,7 @@ import {
   type TraceStore,
 } from '../../core/index.ts';
 import type { ViewCommand } from '../../kit/commands.ts';
-import { formatZoom, withWindow, zoomRatio } from '../../kit/geometry/camera1d.ts';
+import { createCamera, formatZoom, withWindow, zoomRatio } from '../../kit/geometry/camera1d.ts';
 import type { SpanIndex } from '../../core/span-index.ts';
 import { createHitResult, hitTest, type HitResult } from './model/hit.ts';
 import {
@@ -205,8 +205,10 @@ export class WaterfallController {
     if (touches(change, Slice.Selection)) dirty |= WaterfallDirty.Selection;
     if (touches(change, Slice.Hover)) dirty |= WaterfallDirty.Hover;
     if (touches(change, Slice.Theme | Slice.Config)) dirty |= WaterfallDirty.Theme;
-    if (touches(change, Slice.Window) && state.window !== null && change.origin !== this.origin) {
-      const camera = withWindow(this.viewState.camera, state.window.t0, state.window.t1);
+    if (touches(change, Slice.Window) && change.origin !== this.origin) {
+      // a cleared window is the whole trace, as for `setTimeWindow(null)`
+      const { camera: current } = this.viewState;
+      const camera = state.window === null ? createCamera(current.total, current.widthPx) : withWindow(current, state.window.t0, state.window.t1);
       if (camera.t0 !== this.viewState.camera.t0 || camera.t1 !== this.viewState.camera.t1) {
         this.viewState = { ...this.viewState, camera };
         dirty |= WaterfallDirty.Camera;
