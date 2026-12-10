@@ -1,4 +1,4 @@
-// Shared, testable parts of the demo server's POST /api/mapping-advice routes (see server.js).
+// Shared, testable parts of the demo server's POST /api/mapping-advice and /api/insights-advice routes (see server.js).
 import fs from 'fs';
 import path from 'path';
 
@@ -40,6 +40,27 @@ const VALID_PROVIDERS = new Set(['auto', 'claude', 'agy']);
 const VALID_MODEL_RE = /^[a-zA-Z0-9._:-]+$/;
 
 /**
+ * The features that ask the server for advice. They share one handler (a prompt goes to a CLI and the
+ * answer must match the schema); only the names in texts and logs differ.
+ * @typedef {'mapping' | 'insights'} AdviceFeature
+ * @type {Record<AdviceFeature, { route: string, attribute: string, bodyShape: string, noun: string }>}
+ */
+export const ADVICE_FEATURES = {
+  mapping: {
+    route: '/api/mapping-advice',
+    attribute: 'mapping-advisor',
+    bodyShape: '{ prompt, schema, profile }',
+    noun: 'mapping',
+  },
+  insights: {
+    route: '/api/insights-advice',
+    attribute: 'insights-advisor',
+    bodyShape: '{ prompt, schema, brief }',
+    noun: 'insights',
+  },
+};
+
+/**
  * One advice request at a time. A new request does not wait for the one still running, and is not turned
  * away with a 429: the page that sends it has already given up on the old one (it switched datasets), but
  * the old socket's `close` event may arrive later than the new request. So the new request takes the
@@ -54,7 +75,7 @@ export function createAdviceSlot() {
      * @returns {{ signal: AbortSignal, release: () => void }} `release` frees the slot unless a newer request took it.
      */
     acquire() {
-      current?.abort(new Error('superseded by a newer mapping request'));
+      current?.abort(new Error('superseded by a newer request'));
       const controller = new AbortController();
       current = controller;
       return {
@@ -69,6 +90,33 @@ export function createAdviceSlot() {
       return current !== null;
     },
   };
+}
+
+/**
+ * One slot per feature: a request of one feature never aborts a running request of the other.
+ * @returns {Record<AdviceFeature, ReturnType<typeof createAdviceSlot>>}
+ */
+export function createAdviceSlots() {
+  return { mapping: createAdviceSlot(), insights: createAdviceSlot() };
+}
+
+/**
+ * What the server may say about a request body in its log: counts only, never contents.
+ * @param {AdviceFeature} feature
+ * @param {Record<string, unknown> | null | undefined} body The parsed request body.
+ * @returns {string}
+ */
+export function describeAdviceInput(feature, body) {
+  if (feature === 'insights') {
+    const brief = /** @type {{ spans?: unknown, findings?: unknown } | null | undefined} */ (body?.brief);
+    const spans = Array.isArray(brief?.spans) ? brief.spans.length : undefined;
+    const findings = Array.isArray(brief?.findings) ? brief.findings.length : undefined;
+    return spans === undefined ? 'no brief' : `brief of ${spans} spans and ${findings ?? 0} findings`;
+  }
+  const fields = /** @type {{ fields?: unknown } | null | undefined} */ (body?.profile)?.fields;
+  const count = Array.isArray(fields) ? fields.length
+    : fields !== null && typeof fields === 'object' ? Object.keys(fields).length : undefined;
+  return count === undefined ? 'no profile fields' : `${count} fields`;
 }
 
 /**
@@ -145,13 +193,16 @@ export function parseAdvisorConfig(argv = process.argv.slice(2), env = process.e
 /**
  * Match a request pathname against the advice routes.
  * @param {string} pathname
- * @returns {{ matched: boolean, provider: 'claude' | 'agy' | null }}
+ * @returns {{ matched: boolean, provider: 'claude' | 'agy' | null, feature: AdviceFeature | null }}
  */
 export function resolveAdviceRoute(pathname) {
-  if (pathname === '/api/mapping-advice') return { matched: true, provider: null };
-  if (pathname === '/api/mapping-advice/claude') return { matched: true, provider: 'claude' };
-  if (pathname === '/api/mapping-advice/agy') return { matched: true, provider: 'agy' };
-  return { matched: false, provider: null };
+  for (const feature of /** @type {AdviceFeature[]} */ (Object.keys(ADVICE_FEATURES))) {
+    const { route } = ADVICE_FEATURES[feature];
+    if (pathname === route) return { matched: true, provider: null, feature };
+    if (pathname === `${route}/claude`) return { matched: true, provider: 'claude', feature };
+    if (pathname === `${route}/agy`) return { matched: true, provider: 'agy', feature };
+  }
+  return { matched: false, provider: null, feature: null };
 }
 
 /**
@@ -160,20 +211,22 @@ export function resolveAdviceRoute(pathname) {
  * @param {'claude' | 'agy' | null} requestedProvider
  * @param {'auto' | 'claude' | 'agy'} configuredProvider
  * @param {{ claude: string | null, agy: string | null }} available
+ * @param {AdviceFeature} [feature] Names the route and the attribute in the texts; default `mapping`.
  * @returns {{ ok: true, provider: 'claude' | 'agy', file: string } | { ok: false, provider: 'claude' | 'agy' | null, message: string }}
  */
-export function selectAdvisorProvider(requestedProvider, configuredProvider, available) {
+export function selectAdvisorProvider(requestedProvider, configuredProvider, available, feature = 'mapping') {
+  const { route, attribute, noun } = ADVICE_FEATURES[feature];
   const target = requestedProvider ?? (configuredProvider === 'auto' ? null : configuredProvider);
   if (target !== null) {
     const file = available[target];
     if (file !== null) return { ok: true, provider: target, file };
     const other = target === 'claude' ? 'agy' : 'claude';
-    const hint = available[other] !== null ? ` (${other} is available on /api/mapping-advice/${other})` : '';
+    const hint = available[other] !== null ? ` (${other} is available on ${route}/${other})` : '';
     const installHint = target === 'claude' ? 'Install Claude Code' : 'Install Antigravity CLI (agy)';
     return {
       ok: false,
       provider: target,
-      message: `This demo server was asked to use the ${target} command line, and \`${target}\` is not on the PATH of the server.${hint} ${installHint}, or give mapping-advisor another URL.`,
+      message: `This demo server was asked to use the ${target} command line, and \`${target}\` is not on the PATH of the server.${hint} ${installHint}, or give ${attribute} another URL.`,
     };
   }
   if (available.claude !== null) return { ok: true, provider: 'claude', file: available.claude };
@@ -181,7 +234,7 @@ export function selectAdvisorProvider(requestedProvider, configuredProvider, ava
   return {
     ok: false,
     provider: null,
-    message: 'This demo server answers mapping requests with the `claude` or `agy` command line, and neither is on the PATH of the server. Install Claude Code or Antigravity CLI, or give mapping-advisor another URL.',
+    message: `This demo server answers ${noun} requests with the \`claude\` or \`agy\` command line, and neither is on the PATH of the server. Install Claude Code or Antigravity CLI, or give ${attribute} another URL.`,
   };
 }
 

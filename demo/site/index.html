@@ -27,6 +27,7 @@
     <nav class="page-nav" aria-label="Guide sections">
       <a href="./index.html" aria-current="page">Getting Started &amp; Data</a>
       <a href="./automatic-mapping.html">Automatic Mapping</a>
+      <a href="./insights.html">Insights</a>
       <a href="./views.html">Views &amp; Theming</a>
       <a href="./filtering.html">Filtering &amp; Sources</a>
       <a href="./api.html">Events &amp; API</a>
@@ -100,7 +101,7 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
       <p class="doc-prose">
         Point <code>data-url</code> at any standard <a href="https://opentelemetry.io/docs/specs/otlp/" target="_blank" rel="noopener">OTLP JSON</a>
         endpoint (<code>{ resourceSpans: [...] }</code>) or assign it directly to <code>.traceData</code>. Switch between sample traces below —
-        from a compact 14-span edge auth request to a 43-span parallel AI RAG pipeline with 429 failover and a 2.8&nbsp;s incident retry storm.
+        from a compact 14-span edge auth request to a 43-span hybrid AI RAG pipeline (lexical search alongside the embedding, five vector-shard queries one after another, an LLM call with 429 failover) and a 2.8&nbsp;s incident retry storm.
       </p>
 
       <div class="workbench">

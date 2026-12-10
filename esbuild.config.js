@@ -56,7 +56,8 @@ const chunkOptions = (minify) => chunkBuilds(minify, undefined, (chunk) => useSh
 // The bundles, each in a dev and a minified flavour: the element (`log2trace`, registers
 // <trace-visualizer> and brings the styles that every view shares), its chunks (`log2trace-<name>`, from `build/chunks.js`; the
 // element loads them on demand), the headless core (`core`, no DOM and no styles, so it gets no
-// vanilla-extract plugins and loads in Node) and the headless mapping inference (`mapping`).
+// vanilla-extract plugins and loads in Node), the headless mapping inference (`mapping`) and the
+// headless insight detectors (`insights`).
 const buildOptions = [
   elementOptions(true),
   elementOptions(false),
@@ -93,6 +94,23 @@ const buildOptions = [
     platform: 'neutral',
     minify: false,
     outfile: 'dist/mapping.js',
+    plugins: [...watching],
+  },
+  // The insight detectors (errors, critical path, retries, data quality): their own entry; core does not carry them.
+  {
+    ...sharedOptions,
+    entryPoints: ['src/core/insights/index.ts'],
+    platform: 'neutral',
+    minify: true,
+    outfile: 'dist/insights.min.js',
+    plugins: [...watching],
+  },
+  {
+    ...sharedOptions,
+    entryPoints: ['src/core/insights/index.ts'],
+    platform: 'neutral',
+    minify: false,
+    outfile: 'dist/insights.js',
     plugins: [...watching],
   },
 ];

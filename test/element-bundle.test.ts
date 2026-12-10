@@ -1,15 +1,15 @@
 /**
  * The element's bundle keeps what only some pages use out of what a page loads at once: the mapping
- * inference, every view but the waterfall and the filter bar are files of their own that the element imports on
- * demand, so pages that use none of `auto-mapping`, the other views and filters do not download them. The element stays
+ * inference, every view but the waterfall, the filter bar and the insights panel are files of their own that the element imports on
+ * demand, so pages that use none of `auto-mapping`, the other views, filters and `insights` do not download them. The element stays
  * one file: it imports nothing else statically.
  *
  * A chunk does not carry the modules it shares with the element (the scheduler, the DOM helpers, the
  * transform, ...): the element puts them in a registry when it is evaluated and the chunk reads them from
  * there (`build/shared-api.js`), so the page holds one copy.
  *
- * The CSS of a lazy view, and of the filter bar, is in its file too: the element's stylesheet holds what is
- * shared, and each chunk holds its own, which it adopts when the view mounts or the bar is created.
+ * The CSS of a lazy view, of the filter bar and of the insights panel is in its file too: the element's stylesheet holds what is
+ * shared, and each chunk holds its own, which it adopts when the view mounts or the bar or panel is created.
  *
  * Builds the element and the chunks the way `esbuild.config.js` does (the plugins and the chunk table come
  * from `build/chunks.js`, which both use) and reads the metafiles and the CSS.
@@ -57,6 +57,7 @@ const chunk = await buildChunk(chunkNamed('mapping'));
 const VIEWS = ['lanes', 'flame', 'service', 'sequence', 'stats'] as const;
 const viewChunks = Object.fromEntries(await Promise.all(VIEWS.map(async (id) => [id, await buildChunk(chunkNamed(`view-${id}`))] as const)));
 const filtersChunk = await buildChunk(chunkNamed('filters'));
+const insightsChunk = await buildChunk(chunkNamed('insights'));
 
 const jsOutput = (result: esbuild.Metafile): esbuild.Metafile['outputs'][string] => {
   const found = Object.entries(result.outputs).find(([file]) => file.endsWith('.js'));
@@ -67,7 +68,7 @@ const sources = (output: esbuild.Metafile['outputs'][string]): string[] => Objec
 
 test('the element is one file that imports only the chunk files, and only on demand', () => {
   const output = jsOutput(element.metafile);
-  const expected = ['./log2trace-mapping.js', './log2trace-filters.js', ...VIEWS.map((id) => `./log2trace-view-${id}.js`)].sort();
+  const expected = ['./log2trace-mapping.js', './log2trace-filters.js', './log2trace-insights.js', ...VIEWS.map((id) => `./log2trace-view-${id}.js`)].sort();
   assert.deepEqual(output.imports.map((edge) => [edge.path, edge.kind, edge.external]).sort(), expected.map((path) => [path, 'dynamic-import', true]));
 });
 
@@ -99,6 +100,26 @@ test('the inference is in the mapping file only; the element holds just the smal
   }
 });
 
+test('the insight detectors and the model analysis are in the insights file only, not in the element or any other file', () => {
+  for (const result of [element, chunk, filtersChunk, ...Object.values(viewChunks)]) {
+    assert.deepEqual(sources(jsOutput(result.metafile)).filter((file) => file.includes('core/insights/')), []);
+  }
+  const inChunk = sources(jsOutput(insightsChunk.metafile));
+  for (const file of ['core/insights/detect.ts', 'core/insights/ai/analyze.ts']) assert.ok(inChunk.some((source) => source.endsWith(file)), `${file} is in the insights file`);
+});
+
+test('the insights panel is in the insights file only; the element keeps the button and the controller', () => {
+  const inElement = sources(jsOutput(element.metafile));
+  assert.deepEqual(inElement.filter((file) => file.includes('shell/insights/')), [], 'no source of the panel is in the element');
+  for (const file of ['shell/insights-button.ts', 'element/insights-controller.ts', 'element/insights-loader.ts']) assert.ok(inElement.some((source) => source.endsWith(file)), `${file} is in the element`);
+
+  const output = jsOutput(insightsChunk.metafile);
+  const inChunk = sources(output);
+  for (const file of ['shell/insights/chunk.ts', 'shell/insights/panel.ts', 'shell/insights/cards.ts', 'shell/insights/model.ts']) assert.ok(inChunk.some((source) => source.endsWith(file)), `${file} is in the insights file`);
+  assert.deepEqual(inChunk.filter((source) => source.includes('/element/')), [], 'the insights file does not import from the element');
+  assert.deepEqual(output.imports, [], 'the insights file is one file');
+});
+
 test('the filter bar is in the filters file only; the element keeps the filter model and the rules', () => {
   const inElement = sources(jsOutput(element.metafile));
   assert.deepEqual(inElement.filter((file) => file.includes('shell/filter/')), [], 'no source of the bar is in the element');
@@ -116,10 +137,12 @@ test('the chunk table names the mapping file as it was named before it was a tab
     ['mapping', 'log2trace-mapping.js', 'log2trace-mapping.min.js'],
     ...VIEWS.map((id) => [`view-${id}`, `log2trace-view-${id}.js`, `log2trace-view-${id}.min.js`]),
     ['filters', 'log2trace-filters.js', 'log2trace-filters.min.js'],
+    ['insights', 'log2trace-insights.js', 'log2trace-insights.min.js'],
   ]);
   assert.deepEqual(chunkBuilds(true)[0], { entryPoints: ['src/element/mapping-chunk.ts'], minify: true, outfile: 'dist/log2trace-mapping.min.js', plugins: [] });
-  assert.deepEqual(chunkBuilds(false).slice(1, -1).map((c) => c.entryPoints), VIEWS.map((id) => [`src/views/${id}/chunk.ts`]));
-  assert.deepEqual(chunkBuilds(false).at(-1)?.entryPoints, ['src/shell/filter/chunk.ts']);
+  assert.deepEqual(chunkBuilds(false).slice(1, -2).map((c) => c.entryPoints), VIEWS.map((id) => [`src/views/${id}/chunk.ts`]));
+  assert.deepEqual(chunkBuilds(false).at(-2)?.entryPoints, ['src/shell/filter/chunk.ts']);
+  assert.deepEqual(chunkBuilds(false).at(-1)?.entryPoints, ['src/shell/insights/chunk.ts']);
 });
 
 // The CSS of the lazy views
@@ -234,6 +257,25 @@ test("the element's file holds no class of the filter bar's stylesheet, and the 
   assert.deepEqual([...classes].filter((name) => mainClasses.has(name)), [], "the filters CSS repeats no class of the element's sheet");
 });
 
+test("the element's file holds no class of the insights panel's stylesheet, and the insights file has its own CSS", async () => {
+  const names = await classNamesOf(stylesOf('insights'));
+  assert.ok(names.length > 0, 'the panel has classes');
+  assert.deepEqual(names.filter((name) => elementJs.includes(name)), [], "no class of the panel is in the element's file, CSS included");
+
+  const css = await chunkCss('insights');
+  const js = jsText(insightsChunk);
+  assert.ok(js.includes(embedded(css)), 'the insights file embeds its CSS');
+  assert.doesNotMatch(css, /prefers-color-scheme/, 'the shared tokens stay in the element');
+  const classes = classSelectors(css);
+  const styled = (name: string): boolean => (name.startsWith('var(') ? css.includes(name.slice(4, -1)) : classes.has(name));
+  const used = names.filter((name) => js.replace(embedded(css), '').includes(name));
+  assert.ok(used.length > 0, 'the insights file uses classes of its stylesheet');
+  assert.deepEqual(used.filter((name) => !styled(name)), [], 'the CSS styles every class the panel uses');
+  // the button's own sheet is the element's: nothing of it is repeated in the insights file
+  const mainClasses = classSelectors((await loadMainCss()));
+  assert.deepEqual([...classes].filter((name) => mainClasses.has(name)), [], "the insights CSS repeats no class of the element's sheet");
+});
+
 /** The class names and variables the given stylesheet modules export when a bundle with these plugins compiles them (minified builds give short names). */
 async function namesWith(files: readonly string[], plugins: esbuild.Plugin[], minify: boolean): Promise<Record<string, string>> {
   const exports = files.map((file, index) => `export * as m${index} from ${JSON.stringify(file.replaceAll('\\', '/'))};`);
@@ -292,6 +334,7 @@ test('the manifests of the element and of the chunks own every stylesheet under 
   assert.deepEqual(all.sort(), owned.sort(), 'every stylesheet is in a manifest');
   for (const id of VIEWS) assert.ok(stylesOf(`view-${id}`).length > 0, `the ${id} view owns stylesheets`);
   assert.ok(stylesOf('filters').length > 0, 'the filter bar owns stylesheets');
+  assert.ok(stylesOf('insights').length > 0, 'the insights panel owns stylesheets');
   assert.equal(chunkNamed('mapping').styles, undefined, 'the mapping chunk has no CSS');
 });
 
