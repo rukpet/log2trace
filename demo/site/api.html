@@ -157,45 +157,7 @@
             </div>
             <button type="button" class="copy-btn">Copy</button>
           </div>
-          <pre class="code-pre" id="api-pre-code"><code data-lang="javascript">const viz = document.querySelector('#viz-api');
-
-// Imperative async loading of an OTel trace
-await viz.loadTraceData('./data/ai-search-trace.json');
-
-// Expand ancestors, select a span, and scroll it into view
-viz.selectSpan('rag-llm-fail-s', { reveal: true });
-console.log('Selected IDs:', viz.selection);
-
-// Scope all views (Waterfall, Flame, Service, Sequence) to [t0, t1] ms from trace origin
-viz.setTimeWindow({ t0: 150, t1: 850 });
-viz.setTimeWindow(null); // reset to full trace
-
-// Or fetch raw JSON logs and transform them into a trace in one call
-await viz.loadAndTransform('./data/fintech-logs.json', {
-  traceIdField: 'trace.id',
-  spanGroupFields: ['service.name', 'operation'],
-  spanNameField: 'operation',
-  serviceNameField: 'service.name',
-  timestampField: 'ts',
-  statusCodeField: 'code',
-  parentSpanLookupFields: ['caller'],
-  spanKindRules: [
-    { match: { component: 'http-server' }, kind: 'Server' },
-    { match: { component: 'grpc-server' }, kind: 'Server' },
-    { match: { component: 'http-client' }, kind: 'Client' },
-    { match: { component: 'db-client' }, kind: 'Client' },
-    { match: { component: 'redis-client' }, kind: 'Client' },
-    { match: { component: 'kafka-producer' }, kind: 'Producer' },
-    { match: { component: 'kafka-consumer' }, kind: 'Consumer' },
-    { match: { component: 'internal-worker' }, kind: 'Internal' },
-  ],
-});
-
-// Subscribe to bubbling, composed CustomEvents
-viz.addEventListener('trace-loaded', (e) => console.log(e.detail)); // { spans, roots, traceId }
-viz.addEventListener('span-selected', (e) => console.log(e.detail)); // { span, spanId, spanIds, view }
-viz.addEventListener('filter-changed', (e) => console.log(e.detail)); // { field, source, value, allFilters }
-viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, previous }</code></pre>
+          <pre class="code-pre" id="api-pre-code"><code id="api-code-usage" data-lang="javascript"></code></pre>
           <pre class="code-pre" id="api-pre-span" hidden><code id="api-code-span" data-lang="javascript">// Click any span in the visualizer above to inspect event.detail.span</code></pre>
         </div>
       </div>
@@ -395,6 +357,49 @@ viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, p
   } from './guide.js';
 
   initGuideShell();
+
+  // ── Programmatic Usage sample (built from FINTECH_LOG_CONFIG, so it matches the Load Data button) ──
+  {
+    /** A value as JavaScript source: strings in single quotes, objects on one line. */
+    const literal = (value) => {
+      if (Array.isArray(value)) return `[${value.map(literal).join(', ')}]`;
+      if (value && typeof value === 'object') {
+        const entries = Object.entries(value).map(([key, v]) => `${/^[A-Za-z_$][\w$]*$/.test(key) ? key : `'${key}'`}: ${literal(v)}`);
+        return `{ ${entries.join(', ')} }`;
+      }
+      return typeof value === 'string' ? `'${value}'` : String(value);
+    };
+    /** A transform config as an object literal, one key per line and one span-kind rule per line. */
+    const configLiteral = (config) => {
+      const lines = Object.entries(config).map(([key, value]) => key === 'spanKindRules'
+        ? `  ${key}: [\n${value.map((rule) => `    ${literal(rule)},`).join('\n')}\n  ],`
+        : `  ${key}: ${literal(value)},`);
+      return `{\n${lines.join('\n')}\n}`;
+    };
+    setCodeBlock(document.getElementById('api-code-usage'), [
+      "const viz = document.querySelector('#viz-api');",
+      '',
+      '// Subscribe first: the events bubble and are composed CustomEvents',
+      "viz.addEventListener('trace-loaded', (e) => console.log(e.detail)); // { spans, roots, traceId }",
+      "viz.addEventListener('span-selected', (e) => console.log(e.detail)); // { span, spanId, spanIds, view }",
+      "viz.addEventListener('filter-changed', (e) => console.log(e.detail)); // { field, source, value, allFilters }",
+      "viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, previous }",
+      '',
+      '// Imperative async loading of an OTel trace',
+      "await viz.loadTraceData('./data/ai-search-trace.json');",
+      '',
+      '// Expand ancestors, select a span, and scroll it into view',
+      "viz.selectSpan('rag-llm-fail-s', { reveal: true });",
+      "console.log('Selected IDs:', viz.selection);",
+      '',
+      '// Scope all views (Waterfall, Flame, Service, Sequence) to [t0, t1] ms from trace origin',
+      'viz.setTimeWindow({ t0: 150, t1: 850 });',
+      'viz.setTimeWindow(null); // reset to full trace',
+      '',
+      '// Or fetch raw JSON logs and transform them into a trace in one call',
+      `await viz.loadAndTransform('./data/fintech-logs.json', ${configLiteral(FINTECH_LOG_CONFIG)});`,
+    ].join('\n'), 'javascript');
+  }
 
   // ── Section 1: API & Event Workbench ──────────────────────────────────────
   {

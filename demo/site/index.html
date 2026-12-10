@@ -405,6 +405,8 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
           </div>
           <pre class="code-pre" id="core-pre-usage"><code data-lang="javascript">import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';
 
+// Browser or Worker. In Node: JSON.parse(await readFile('./data/fintech-logs.json', 'utf8'))
+// with readFile from 'node:fs/promises'
 const fintechLogs = await (await fetch('./data/fintech-logs.json')).json();
 
 // 1. Convert structured JSON logs into standard OTLP TraceData

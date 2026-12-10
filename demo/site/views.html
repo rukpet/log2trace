@@ -547,7 +547,7 @@
           <label class="ctrl-color"><span>Client</span><input type="color" id="th-k-client" value="#fbbf24"></label>
           <label class="ctrl-color"><span>Internal</span><input type="color" id="th-k-internal" value="#60a5fa"></label>
 
-          <button type="button" class="btn btn--sm" id="th-reset" title="Restore the NOC Obsidian (Dark) preset the demo starts with, and its span-kind colors">Reset</button>
+          <button type="button" class="btn btn--sm" id="th-reset">Reset</button>
         </div>
 
         <div class="wb-stage">
@@ -1247,6 +1247,9 @@ registerView({
       currentSurface = p.surface;
       applyThemeControls();
     }
+
+    const startLabel = presetSel.querySelector(`option[value="${START_PRESET}"]`)?.textContent ?? START_PRESET;
+    resetBtn.title = `Restore the ${startLabel} preset the demo starts with, and its span-kind colors`;
 
     presetSel.addEventListener('change', () => selectPreset(presetSel.value));
     resetBtn.addEventListener('click', () => {
