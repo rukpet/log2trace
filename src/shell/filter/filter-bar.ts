@@ -90,6 +90,7 @@ export class FilterBar {
       field: focused.dataset.filterField, source: focused.dataset.filterSource, range: focused.dataset.filterRange,
       caret: focused instanceof HTMLInputElement ? focused.selectionStart : null,
     };
+    const listScroll = this.openList()?.scrollTop ?? 0;
 
     this.dispose();
     this.controls = [];
@@ -101,7 +102,11 @@ export class FilterBar {
     if (external.length > 0) rows.push(this.row(external, 'external', !autoFetch));
     if (local.length > 0) rows.push(this.row(local, 'local', false));
     this.element.replaceChildren(...rows);
-    if (this.openField !== null) this.element.querySelector<HTMLElement>(`[data-filter-field="${CSS.escape(this.openField)}"] [popover]`)?.showPopover();
+    const list = this.openList();
+    if (list !== null) {
+      list.showPopover();
+      list.scrollTop = listScroll;
+    }
 
     if (refocus?.field !== undefined) {
       const selector = `[data-filter-field="${CSS.escape(refocus.field)}"][data-filter-source="${refocus.source ?? ''}"]${refocus.range ? `[data-filter-range="${refocus.range}"]` : ''}`;
@@ -115,6 +120,11 @@ export class FilterBar {
         }
       }
     }
+  }
+
+  /** The list of the multiselect that is open, or that was open before a rebuild; `null` when none is. */
+  private openList(): HTMLElement | null {
+    return this.openField === null ? null : this.element.querySelector<HTMLElement>(`[data-filter-field="${CSS.escape(this.openField)}"] [popover]`);
   }
 
   private row(filters: FilterFieldConfig[], source: FilterSource, withSearch: boolean): HTMLElement {
@@ -233,6 +243,12 @@ export class FilterBar {
     const anchor = `--filter-multiselect-${this.anchors++}`;
     trigger.style.setProperty('anchor-name', anchor);
     panel.style.setProperty('position-anchor', anchor);
+    // closing it with the focus in the list (Escape on a checkbox) gives the focus back to the trigger;
+    // a click elsewhere has already moved the focus out of it by then
+    panel.addEventListener('beforetoggle', (event) => {
+      const root = panel.getRootNode() as Document | ShadowRoot;
+      if ((event as ToggleEvent).newState === 'closed' && panel.contains(root.activeElement)) trigger.focus();
+    });
     panel.addEventListener('toggle', (event) => {
       const open = (event as ToggleEvent).newState === 'open';
       trigger.setAttribute('aria-expanded', String(open));

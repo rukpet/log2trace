@@ -182,6 +182,36 @@ test.describe('Interactive filter bar', () => {
     await expect(viz.locator('[role="status"][aria-live="polite"]')).toHaveText(/of 5 spans match/);
   });
 
+  test('open multiselect list stays open and keeps its scroll when the bar is rebuilt', async ({ harness }) => {
+    await harness.openBlank();
+    const options = Array.from({ length: 30 }, (_, i) => `service-${i}`);
+    const viz = await harness.mount({
+      attrs: { height: '520' },
+      children: [
+        { tag: 'trace-filter', attrs: { field: 'serviceName', label: 'Services', type: 'multiselect', source: 'local', options: JSON.stringify(options) } },
+      ],
+      traceData: SAMPLE_TRACE,
+    });
+
+    const panel = viz.locator('[data-filter-field="serviceName"] [role="listbox"]');
+    await viz.locator('[data-filter-field="serviceName"] button[aria-haspopup="listbox"]').click();
+    await expect(panel).toBeVisible();
+    await panel.evaluate((el) => { el.scrollTop = 200; });
+
+    // a new filter changes the configs, so the bar is drawn again with a new list
+    await viz.evaluate((el) => {
+      const f = document.createElement('trace-filter');
+      f.setAttribute('field', 'hasError');
+      f.setAttribute('label', 'Errors');
+      f.setAttribute('type', 'checkbox');
+      f.setAttribute('source', 'local');
+      el.append(f);
+    });
+    await expect(viz.locator('[data-filter-field="hasError"]')).toBeVisible();
+    await expect(panel).toBeVisible();
+    expect(await panel.evaluate((el) => el.scrollTop)).toBe(200);
+  });
+
   test('datetime-range filter populates auto-range bounds and narrows spans by start time', async ({ harness }) => {
     await harness.openBlank();
     const viz = await harness.mount({
@@ -249,6 +279,13 @@ test.describe('Interactive filter bar', () => {
 
     await trigger.click();
     await expect(panel).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    // Escape with the focus on a checkbox in the list gives the focus back to the trigger too
+    await trigger.click();
+    await panel.locator('input[type="checkbox"]').first().focus();
     await page.keyboard.press('Escape');
     await expect(panel).toBeHidden();
     await expect(trigger).toBeFocused();
