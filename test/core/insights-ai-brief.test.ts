@@ -217,3 +217,26 @@ test('brief: options that are not finite numbers fall back to the defaults', () 
   const insights = detectInsights(index);
   assert.deepEqual(buildInsightBrief(index, insights, { maxSpans: Number.NaN, maxBytes: Number.NaN }).data, buildInsightBrief(index, insights).data);
 });
+
+test('brief: spans and events whose attribute lists are left out, as OTLP JSON does for empty lists, are read too', () => {
+  const nano = (ms: number): string => String(1768471200000000000n + BigInt(ms) * 1000000n);
+  const failed = (spanId: string, start: number, end: number): Record<string, unknown> => ({
+    traceId: 't', spanId, parentSpanId: 'root', name: 'charge', kind: 3, status: { code: 2 },
+    startTimeUnixNano: nano(start), endTimeUnixNano: nano(end),
+    events: [{ name: 'exception', timeUnixNano: nano(start + 1) }],
+  });
+  const index = buildSpanIndex({
+    resourceSpans: [{
+      resource: { attributes: [{ key: 'service.name', value: { stringValue: 'api' } }] },
+      scopeSpans: [{ scope: { name: 'test' }, spans: [
+        { traceId: 't', spanId: 'root', name: 'POST /pay', kind: 2, status: { code: 2, message: 'gave up' }, startTimeUnixNano: nano(0), endTimeUnixNano: nano(400) },
+        failed('a1', 10, 100), failed('a2', 110, 200), failed('a3', 210, 300),
+      ] }],
+    }],
+  } as never);
+  const insights = detectInsights(index);
+  assert.ok(insights.some((insight) => insight.kind === 'retry'), 'the repeated failing call is still a retry');
+  const brief = buildInsightBrief(index, insights);
+  assert.ok(brief.data.spans.length >= 4);
+  assert.ok(brief.data.spans.every((entry) => entry.attributes === undefined && entry.exception === undefined));
+});
