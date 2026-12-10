@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from './support/harness.ts';
+import { afterPaint, expect, test, type Locator, type Page } from './support/harness.ts';
+import { VIEW_ROOT, moveAway, readView, type ViewReading } from './support/insights-views.ts';
 import {
   INCIDENT_RULE_IDS,
   SIX_VIEWS,
@@ -82,77 +83,100 @@ test.describe('Insights: rule findings without a model', () => {
   });
 });
 
-/** What a view paints for the selected spans: how many things in it look selected, and whether the primary one is on screen. */
-async function selectedInView(viz: Locator, type: string, primary: string): Promise<{ marked: number; primaryShown: boolean }> {
-  switch (type) {
-    case 'waterfall': {
-      const row = viz.locator(`[role="tree"][aria-label="Spans"] [role="treeitem"][data-span-id="${primary}"]`);
-      return { marked: await viz.locator('[role="tree"][aria-label="Spans"] [role="treeitem"][aria-selected="true"]').count(), primaryShown: await row.isVisible() };
-    }
-    case 'lanes': {
-      // the bars carry no mark a test can read: the primary's bar is painted, and the plot is wide enough to hold every selected one
-      const shown = (await viz.locator(`[data-part="bar"][data-span-id="${primary}"]:visible`).count()) > 0;
-      return { marked: shown ? 1 : 0, primaryShown: shown };
-    }
-    case 'flame':
-      return {
-        marked: await viz.locator('[part="flame"] div').evaluateAll((boxes) => boxes.filter((box) => {
-          const style = getComputedStyle(box);
-          return style.outlineStyle === 'solid' && style.outlineWidth === '2px';
-        }).length),
-        primaryShown: true,
-      };
-    case 'service':
-      return {
-        marked: await viz.locator('[part="service"] [data-service-name]').evaluateAll((nodes) => nodes.filter((node) => getComputedStyle(node).boxShadow.includes('0px 0px 0px 2px')).length),
-        primaryShown: true,
-      };
-    case 'sequence':
-      return { marked: await viz.locator('[role="treegrid"][aria-label="Sequence diagram"] [role="row"][aria-selected="true"]').count(), primaryShown: true };
-    default:
-      return { marked: await viz.locator('[role="treegrid"][aria-label="Trace statistics"] [role="row"][aria-selected="true"]').count(), primaryShown: true };
-  }
-}
-
-async function openTab(viz: Locator, page: Page, tab: string): Promise<void> {
+/** Open a view's tab and wait until the view has painted something. */
+async function openTab(viz: Locator, page: Page, tab: string, type: string): Promise<void> {
   await viz.locator('[part="tabs"] [role="tab"]', { hasText: tab }).first().click();
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  // visible: the waterfall paints bars too, and is in the DOM from the start
+  await viz.locator(`${VIEW_ROOT[type]}:visible`).first().waitFor();
+  await afterPaint(page);
 }
 
 test.describe('Insights: choosing a card', () => {
   for (const { type, tab } of SIX_VIEWS) {
-    test(`a card selects its spans and the ${type} view shows them; the same card again works again`, async ({ page, harness }) => {
-      const viz = await mountIncident(harness, { children: sixViewCarriers() });
+    test(`a card selects its spans and the ${type} view shows them, and brings them back on screen each time it is chosen`, async ({ page, harness }) => {
+      await harness.openBlank();
+      const viz = await mountIncident(harness, { attrs: { height: '300' }, children: sixViewCarriers() });
+      await insightsButton(viz).waitFor({ state: 'visible' });
       await recordEvents(page, ['insight-selected']);
-      await openTab(viz, page, tab);
+      await openTab(viz, page, tab, type);
 
       const retry = (await insightsOf(viz)).find((insight) => insight.id === 'retry:inc-att-1-c');
-      if (retry === undefined) throw new Error('the incident trace has no retry finding');
-      expect(retry.spans.length).toBeGreaterThan(1);
+      if (retry === undefined || retry.primary === null) throw new Error('the incident trace has no retry finding');
+      expect(retry.spans.length).toBe(3);
+      const primary = retry.primary;
+      const chosen = [primary, ...retry.spans.filter((span) => span !== primary)];
+      const reading = (): Promise<ViewReading> => readView(viz, type, primary);
+
+      // the views that paint the main span by its id can be moved away before the card is chosen at all
+      if (type === 'waterfall' || type === 'lanes') {
+        await moveAway(page, viz, type);
+        await expect.poll(async () => (await reading()).primaryInClip, { message: 'the main span is out of sight before the card is chosen' }).toBe(false);
+      }
 
       await cardTitle(viz, 'retry:inc-att-1-c').click();
       // the selection is the finding's spans, its main one first
-      await expect.poll(() => selectionOf(viz)).toEqual([retry.primary, ...retry.spans.filter((span) => span !== retry.primary)]);
+      await expect.poll(() => selectionOf(viz)).toEqual(chosen);
       await expect(cardTitle(viz, 'retry:inc-att-1-c')).toHaveAttribute('aria-current', 'true');
       await expect(cardTitle(viz, 'error:inc-00')).not.toHaveAttribute('aria-current', 'true');
       await expect(detailAside(viz)).toBeVisible();
-      await expect.poll(async () => (await selectedInView(viz, type, retry.primary as string)).marked).toBeGreaterThan(0);
-      expect((await selectedInView(viz, type, retry.primary as string)).primaryShown).toBe(true);
-      expect(await eventsOf(page, 'insight-selected')).toEqual([{ id: 'retry:inc-att-1-c', spans: await selectionOf(viz), primary: retry.primary }]);
+      await expect.poll(async () => (await reading()).primaryInClip, { message: 'the view brings the main span on screen' }).toBe(true);
+      expect((await reading()).marked, 'the view paints the selection').toBeGreaterThan(0);
+      expect(await eventsOf(page, 'insight-selected')).toEqual([{ id: 'retry:inc-att-1-c', spans: chosen, primary }]);
 
       // someone else selects another span, and the card is no longer the current one; choosing it again selects its spans again
       await viz.evaluate((el) => (el as HTMLElement & { selectSpan(id: string): void }).selectSpan('inc-03'));
       await expect.poll(() => selectionOf(viz)).toEqual(['inc-03']);
       await expect(cardTitle(viz, 'retry:inc-att-1-c')).not.toHaveAttribute('aria-current', 'true');
       await cardTitle(viz, 'retry:inc-att-1-c').click();
-      await expect.poll(() => selectionOf(viz)).toEqual([retry.primary, ...retry.spans.filter((span) => span !== retry.primary)]);
+      await expect.poll(() => selectionOf(viz)).toEqual(chosen);
       await expect(cardTitle(viz, 'retry:inc-att-1-c')).toHaveAttribute('aria-current', 'true');
       expect(await eventsOf(page, 'insight-selected')).toHaveLength(2);
 
-      // and again with nothing in between: the card is chosen again, and the event says so
+      // and again with the view moved away: the card is chosen again, the event says so, and the span is brought back
+      // (the flame can only be moved away by focusing another box, which selects it: there this repeats the step above with the view focused elsewhere)
+      await moveAway(page, viz, type);
+      await expect.poll(async () => (await reading()).primaryInClip, { message: 'the view was moved away from the main span' }).toBe(false);
       await cardTitle(viz, 'retry:inc-att-1-c').click();
+      await expect.poll(async () => (await reading()).primaryInClip, { message: 'choosing the same card again brings the main span back' }).toBe(true);
       expect(await eventsOf(page, 'insight-selected')).toHaveLength(3);
-      expect((await selectionOf(viz))[0]).toBe(retry.primary);
+      expect((await selectionOf(viz))[0]).toBe(primary);
+    });
+  }
+});
+
+/**
+ * How many things a view paints as selected for a finding of `spans` spans, where a test can count them, and whether that count tells
+ * the finding's spans apart from its main span alone (the views that paint one thing per span).
+ */
+const MARKED_FOR_FINDING: Readonly<Record<string, { readonly count: ((spans: number) => number) | null; readonly perSpan: boolean }>> = {
+  waterfall: { count: (spans) => spans, perSpan: true }, // one row per span
+  lanes: { count: null, perSpan: false }, // the bars carry no mark a test can read
+  flame: { count: () => 1, perSpan: false }, // the three attempts are siblings of one operation: one box
+  service: { count: () => 1, perSpan: false }, // all of them are spans of one service: one node
+  sequence: { count: (spans) => 2 * spans, perSpan: true }, // a call and a return row per span
+  stats: { count: () => 1, perSpan: false }, // one row for the group of the operation
+};
+
+test.describe('Insights: what a view paints for a card', () => {
+  for (const { type, tab } of SIX_VIEWS) {
+    const marks = MARKED_FOR_FINDING[type];
+    const what = marks.perSpan ? 'every span of the finding as selected, not only the main one' : 'what stands for the finding as selected';
+    test(`the ${type} view paints ${what}`, async ({ page, harness }) => {
+      const viz = await mountIncident(harness, { children: sixViewCarriers() });
+      await openTab(viz, page, tab, type);
+      const retry = (await insightsOf(viz)).find((insight) => insight.id === 'retry:inc-att-1-c');
+      if (retry === undefined || retry.primary === null) throw new Error('the incident trace has no retry finding');
+      await cardTitle(viz, 'retry:inc-att-1-c').click();
+      const expected = marks.count?.(retry.spans.length) ?? null;
+      const primary = retry.primary;
+      const read = async (): Promise<number> => (await readView(viz, type, primary)).marked;
+      if (expected === null) await expect.poll(read).toBeGreaterThan(0);
+      else await expect.poll(read).toBe(expected);
+      if (marks.perSpan) {
+        // the main span alone paints fewer: the count above is the finding's, not the main span's
+        await viz.evaluate((el, id) => (el as HTMLElement & { selectSpan(id: string): void }).selectSpan(id), primary);
+        await expect.poll(read).toBe((expected ?? 0) / retry.spans.length);
+      }
     });
   }
 });

@@ -12,6 +12,11 @@ export const INCIDENT_SPAN_IDS: readonly string[] = (
   INCIDENT_TRACE as { resourceSpans: Array<{ scopeSpans: Array<{ spans: Array<{ spanId: string }> }> }> }
 ).resourceSpans.flatMap((rs) => rs.scopeSpans.flatMap((ss) => ss.spans.map((span) => span.spanId)));
 
+/** The trace id of the incident trace. */
+export const INCIDENT_TRACE_ID: string = (
+  INCIDENT_TRACE as { resourceSpans: Array<{ scopeSpans: Array<{ spans: Array<{ traceId: string }> }> }> }
+).resourceSpans[0].scopeSpans[0].spans[0].traceId;
+
 /** The rule findings of the incident trace, in the order the panel shows them. */
 export const INCIDENT_RULE_IDS = ['error:inc-00', 'retry:inc-att-1-c', 'critical-path'] as const;
 
