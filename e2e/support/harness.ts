@@ -123,6 +123,8 @@ async function createHarnessServer(): Promise<{ url: string; close: () => Promis
   // the last body posted to the mapping advice route, for a test to look at
   let lastAdviceRequest = '';
   let slowAdviceAborted = 0;
+  let lastInsightsRequest = '';
+  let slowInsightsAborted = 0;
   const server = http.createServer((req, res) => {
     void (async () => {
       const requestUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -166,6 +168,54 @@ async function createHarnessServer(): Promise<{ url: string; close: () => Promis
       if (pathname === '/fixtures/mapping-advice-last') {
         res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
         res.end(lastAdviceRequest === '' ? 'null' : lastAdviceRequest);
+        return;
+      }
+
+      // `insights-advisor` endpoints, the same set: the recorded answer for the incident trace, a failure, a slow one, and the last request body
+      const insightsAnswer = path.join(ROOT_DIR, 'test', 'fixtures', 'insights', 'incident-answer.json');
+      if (pathname === '/fixtures/insights-advice' && req.method === 'POST') {
+        lastInsightsRequest = await readBody(req);
+        res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
+        res.end(await fs.readFile(insightsAnswer));
+        return;
+      }
+      if (pathname === '/fixtures/insights-advice-slow' && req.method === 'POST') {
+        await readBody(req);
+        const delayMs = Math.min(5000, Math.max(50, Number(searchParams.get('delay') ?? '600')));
+        const timer = setTimeout(() => {
+          void fs.readFile(insightsAnswer).then((body) => {
+            if (res.destroyed) return;
+            res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
+            res.end(body);
+          });
+        }, delayMs);
+        res.on('close', () => {
+          if (res.writableEnded) return;
+          clearTimeout(timer);
+          slowInsightsAborted++;
+        });
+        return;
+      }
+      if (pathname === '/fixtures/insights-advice-slow-aborted') {
+        sendJson(res, 200, slowInsightsAborted);
+        return;
+      }
+      if (pathname === '/fixtures/insights-advice-fail' && req.method === 'POST') {
+        await readBody(req);
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('claude exited with an error');
+        return;
+      }
+      if (pathname === '/fixtures/insights-advice-last') {
+        res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
+        res.end(lastInsightsRequest === '' ? 'null' : lastInsightsRequest);
+        return;
+      }
+
+      // the incident trace of the demo (19 spans, the one the recorded insights answer is about)
+      if (pathname === '/fixtures/incident.json') {
+        res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
+        res.end(await fs.readFile(path.join(ROOT_DIR, 'demo', 'site', 'data', 'incident-cascade.json')));
         return;
       }
 

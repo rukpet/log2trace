@@ -1,0 +1,33 @@
+{
+  "summary": "`POST /orders/fulfill` [s6] failed after 2840ms and returned \"503 Service Unavailable — Warehouse reservation circuit open\" to the caller. The failure started in warehouse-svc's `SELECT FOR UPDATE inventory_slots`, which got steadily worse across 3 retries: first \"Row lock wait timeout (500ms)\" [s1], then \"Connection pool exhausted (max=64)\" [s4], then \"Circuit breaker OPEN on warehouse-db\" [s3].",
+  "findings": [
+    {
+      "title": "Root cause: row lock wait timeout on inventory_slots",
+      "severity": "error",
+      "explanation": "The first attempt's `SELECT FOR UPDATE inventory_slots` [s1] failed after 456ms with \"Row lock wait timeout (500ms)\", and its server span [s9] raised a LockTimeoutException.",
+      "spans": ["s1", "s9"],
+      "basedOn": "r1"
+    },
+    {
+      "title": "Failure got worse: pool exhausted, then circuit open",
+      "severity": "error",
+      "explanation": "Attempt 2's query [s4] failed with \"Connection pool exhausted (max=64)\", and attempt 3's query [s3] failed with \"Circuit breaker OPEN on warehouse-db\". [s5] then tripped the breaker.",
+      "spans": ["s4", "s3", "s5"],
+      "basedOn": "r1"
+    },
+    {
+      "title": "3 retries of LockInventory, all failed, took most of the request",
+      "severity": "warning",
+      "explanation": "Attempts [s2], [s10] and [s11] took 2.32s of the 2.84s in total.",
+      "spans": ["s2", "s10", "s11"],
+      "basedOn": "r2"
+    },
+    {
+      "title": "Idempotency lock was not the problem",
+      "severity": "info",
+      "explanation": "`idempotency.acquire_lock` [s12] succeeded in 26ms.",
+      "spans": ["s12"],
+      "basedOn": null
+    }
+  ]
+}
