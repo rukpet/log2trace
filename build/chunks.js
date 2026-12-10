@@ -52,6 +52,10 @@ export const CARRIED_FOR_CHUNKS = [
   'src/core/peers.ts',
   // self time of spans (lanes, service, stats)
   'src/core/self-time.ts',
+  // asking a language model, and masking what is sent to one: used by the mapping and insights chunks
+  'src/core/model/advisors.ts',
+  'src/core/model/json-text.ts',
+  'src/core/privacy.ts',
 ];
 
 /** The style manifest of the element itself. */
