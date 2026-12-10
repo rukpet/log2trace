@@ -133,11 +133,11 @@ test.describe('Interactive filter bar', () => {
     const live = viz.locator('[role="status"][aria-live="polite"]');
 
     await expect(trigger).toHaveText('All');
-    await expect(panel).toHaveAttribute('data-open', 'false');
+    await expect(panel).toBeHidden();
 
     // Open listbox and select 2 services (auth-service + payment-service = 2 spans)
     await trigger.click();
-    await expect(panel).toHaveAttribute('data-open', 'true');
+    await expect(panel).toBeVisible();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
 
     await panel.locator('input[type="checkbox"][value="auth-service"]').check();
@@ -147,7 +147,7 @@ test.describe('Interactive filter bar', () => {
 
     // Clicking outside the filter bar (on the waterfall plot inside the Shadow DOM) closes the panel
     await viz.locator('[part="plot"]').click({ position: { x: 20, y: 20 } });
-    await expect(panel).toHaveAttribute('data-open', 'false');
+    await expect(panel).toBeHidden();
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 
@@ -163,7 +163,7 @@ test.describe('Interactive filter bar', () => {
 
     const panel = viz.locator('[data-filter-field="serviceName"] [role="listbox"]');
     await viz.locator('[data-filter-field="serviceName"] button[aria-haspopup="listbox"]').click();
-    await expect(panel).toHaveAttribute('data-open', 'true');
+    await expect(panel).toBeVisible();
 
     // the list is taller than the bar: its last option lies below the bar, over the chart, it is what a
     // click there reaches, and the bar has not scrolled its labels away
@@ -248,9 +248,9 @@ test.describe('Interactive filter bar', () => {
     const panel = wrapper.locator('[role="listbox"]');
 
     await trigger.click();
-    await expect(panel).toHaveAttribute('data-open', 'true');
+    await expect(panel).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(panel).toHaveAttribute('data-open', 'false');
+    await expect(panel).toBeHidden();
     await expect(trigger).toBeFocused();
 
     // Focusing text input while a live filter mutation triggers rebuild preserves focus & caret

@@ -128,13 +128,15 @@ export const multiselectTrigger = style({
 
 /**
  * The open list of a multiselect: a popover, so it is drawn in the top layer and the scrolling bar does
- * not clip it. The browser shows and hides it; the bar sets its place and width from the trigger.
+ * not clip it. It is anchored under its trigger (`position-anchor` is set per trigger), or above it when
+ * there is no room below.
  */
 export const multiselectPanel = style({
-  position: 'fixed',
   inset: 'auto',
-  margin: 0,
-  boxSizing: 'border-box',
+  margin: '2px 0',
+  positionArea: 'bottom span-right',
+  positionTryFallbacks: 'flip-block',
+  minWidth: 'anchor-size(width)',
   maxHeight: 220,
   overflowY: 'auto',
   padding: '4px 0',
