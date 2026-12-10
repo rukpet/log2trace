@@ -59,9 +59,16 @@ const EXPECTED_MAPPING_EXPORTS = [
 /** The names of `log2trace-ui/insights`, which `log2trace-ui/core` must not carry. */
 const EXPECTED_INSIGHTS_EXPORTS = [
   'INSIGHT_DETECTORS',
+  'analyzeTrace',
+  'buildAnalysisRequest',
+  'buildInsightBrief',
+  'chromeAdvisor',
   'computeCriticalPath',
   'createInsightsSelector',
   'detectInsights',
+  'readAnalysis',
+  'splitRefs',
+  'urlAdvisor',
 ];
 
 test('core exports exactly the documented names', () => {

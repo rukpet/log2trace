@@ -68,7 +68,7 @@ function tokensOfPath(path: string): string[] {
 }
 
 /** A value that must not leave the browser: personal, secret, or an identifier. */
-function sensitiveValue(value: string): boolean {
+export function sensitiveValue(value: string): boolean {
   if (ID_LIKE.test(value)) return true;
   if ((value.match(/\d/g)?.length ?? 0) >= 7) return true; // card, phone, national id numbers
   return SENSITIVE_VALUE.some((pattern, i) => pattern.test(value)
@@ -102,4 +102,50 @@ export function shareableValues(column: ShareableColumn): string[] | undefined {
     if (value.length > MAX_VALUE_LENGTH || value.trim().split(/\s+/).length > MAX_VALUE_WORDS || sensitiveValue(value)) return undefined;
   }
   return [...column.values];
+}
+
+/** Whether a field name says its values are personal or secret (`user.id`, `auth_token`, `apiKey`). */
+export function sensitiveName(path: string): boolean {
+  return tokensOfPath(path).some((token) => SENSITIVE_NAME.has(token));
+}
+
+/**
+ * Sensitive tokens inside running text, longest forms first. Each entry is a pattern and what replaces
+ * it; the replacements are words in angle brackets so a reader (and a model) can tell something was removed.
+ */
+const TEXT_MASKS: readonly (readonly [RegExp, string])[] = [
+  // a URL says where and often whom (paths with user names, query strings with tokens): none of it is needed
+  [/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '<url>'],
+  // a query string in a path or span name (`GET /search?q=alice%40corp.com`)
+  [/\?[^\s"'<>#=]+=[^\s"'<>#]*/g, '?<query>'],
+  [/\bbearer\s+[A-Za-z0-9._~+/=-]+/gi, '<token>'],
+  [/\bbasic\s+[A-Za-z0-9._~+/=-]{6,}/gi, '<token>'],
+  [/\beyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}/g, '<token>'],
+  // `password=…`, also with a prefix (`access_token=`, `client_secret:`, `mypassword=`)
+  [/(?<![A-Za-z0-9])([A-Za-z0-9_.-]*?(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|apikey|authorization|auth|cookie|session(?:[-_]?id)?|credentials?|jwt|sig|signature|otp)["']?\s*[=:]\s*["']?)[^\s"',;&]+/gi, '$1<secret>'],
+  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g, '<email>'],
+  [/\bAKIA[0-9A-Z]{16}\b/g, '<token>'],
+  [/\b(?:sk|pk|rk|tok|key|ghp|gho|xox[abp]|akia)[-_][A-Za-z0-9_-]{6,}/gi, '<token>'],
+  [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<id>'],
+  [/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<ip>'],
+  // IPv6 with `::` or at least six groups (so `10:30:00` stays a time)
+  [/(?<![\w:])(?=[0-9a-f:]*::|(?:[0-9a-f]{1,4}:){5})(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])/gi, '<ip>'],
+  // phone numbers (`555-123-4567`, `+1 (555) 123-4567`) and SSN-like groups
+  [/(?<![\w.])(?:\+\d{1,3}[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]\d{4}(?![\w.])/g, '<number>'],
+  [/\b\d{3}-\d{2}-\d{4}\b/g, '<number>'],
+  [/\b[0-9a-f]{16,}\b/gi, '<hex>'],
+  [/\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{24,}/g, '<token>'],
+  [/\b\d(?:[ -]?\d){12,18}\b/g, '<number>'],
+  [/\b\d{9,}\b/g, '<number>'],
+];
+
+/**
+ * A text with the sensitive tokens in it replaced by placeholders: URLs and query strings, e-mail
+ * addresses, bearer and basic credentials, JWTs, `password=…` style pairs (also `access_token=…`), API
+ * keys, UUIDs, IPv4 and IPv6 addresses, long hex and base64-like strings, and card, phone or SSN-like numbers. The rest of the text is unchanged, so an error message stays readable.
+ */
+export function maskSensitiveText(text: string): string {
+  let masked = text;
+  for (const [pattern, replacement] of TEXT_MASKS) masked = masked.replace(pattern, replacement);
+  return masked;
 }

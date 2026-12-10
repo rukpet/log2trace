@@ -46,6 +46,8 @@ export type * from './core/mapping/index.ts';
 export { MAPPING_ROLES } from './core/mapping/types.ts';
 // The insight types only: `detectInsights` and the rest are the `log2trace-ui/insights` entry, which the element does not use
 export type * from './core/insights/index.ts';
+// Both entries have `urlAdvisor` and `chromeAdvisor` (the mapping's are the shared ones narrowed to its request): one name each at the root
+export type { urlAdvisor, chromeAdvisor } from './core/model/advisors.ts';
 export { TraceVisualizerElement } from './element/trace-visualizer.ts';
 export type { LogDataInput, SelectSpanOptions } from './element/trace-visualizer.ts';
 export type { TraceVisualizerConfig } from './element/config.ts';
