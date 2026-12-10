@@ -102,7 +102,7 @@ export const searchButton = style({
   selectors: { '&:hover': { background: vars.color.accent, filter: 'brightness(0.92)' } },
 });
 
-export const multiselect = style({ position: 'relative', display: 'inline-block' });
+export const multiselect = style({ display: 'inline-block' });
 
 export const multiselectTrigger = style({
   boxSizing: 'border-box',
@@ -126,22 +126,25 @@ export const multiselectTrigger = style({
   },
 });
 
+/**
+ * The open list of a multiselect: a popover, so it is drawn in the top layer and the scrolling bar does
+ * not clip it. It is anchored under its trigger (`position-anchor` is set per trigger), or above it when
+ * there is no room below.
+ */
 export const multiselectPanel = style({
-  display: 'none',
-  position: 'absolute',
-  top: '100%',
-  left: 0,
-  zIndex: 200,
-  minWidth: '100%',
+  inset: 'auto',
+  margin: '2px 0',
+  positionArea: 'bottom span-right',
+  positionTryFallbacks: 'flip-block',
+  minWidth: 'anchor-size(width)',
   maxHeight: 220,
   overflowY: 'auto',
-  marginTop: 2,
   padding: '4px 0',
+  color: vars.color.text,
   background: vars.color.background,
   border: `1px solid ${vars.color.border}`,
   borderRadius: 4,
   boxShadow: '0 4px 12px rgba(0, 0, 0, 0.18)',
-  selectors: { '&[data-open="true"]': { display: 'block' } },
 });
 
 export const multiselectItem = style({

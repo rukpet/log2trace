@@ -712,14 +712,6 @@ export class TraceVisualizerElement extends HTMLElement {
       cleanups.push(() => query.removeEventListener('change', onScheme));
     }
 
-    // a click anywhere but in the filter bar closes its open multiselect
-    const onOutside = (event: Event): void => {
-      const bar = this.filters.bar;
-      if (bar !== null && !event.composedPath().includes(bar.element)) bar.closePanels();
-    };
-    this.shadow.addEventListener('click', onOutside, true);
-    cleanups.push(() => this.shadow.removeEventListener('click', onOutside, true));
-
     // Enter or Space on a selected span moves the focus to its details, Ctrl/Cmd+F to the filter bar, and
     // Escape in a text filter back to the view; the page's own find still works when there is no bar
     const onKey = (event: KeyboardEvent): void => {

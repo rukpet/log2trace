@@ -133,11 +133,11 @@ test.describe('Interactive filter bar', () => {
     const live = viz.locator('[role="status"][aria-live="polite"]');
 
     await expect(trigger).toHaveText('All');
-    await expect(panel).toHaveAttribute('data-open', 'false');
+    await expect(panel).toBeHidden();
 
     // Open listbox and select 2 services (auth-service + payment-service = 2 spans)
     await trigger.click();
-    await expect(panel).toHaveAttribute('data-open', 'true');
+    await expect(panel).toBeVisible();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
 
     await panel.locator('input[type="checkbox"][value="auth-service"]').check();
@@ -147,8 +147,69 @@ test.describe('Interactive filter bar', () => {
 
     // Clicking outside the filter bar (on the waterfall plot inside the Shadow DOM) closes the panel
     await viz.locator('[part="plot"]').click({ position: { x: 20, y: 20 } });
-    await expect(panel).toHaveAttribute('data-open', 'false');
+    await expect(panel).toBeHidden();
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('open multiselect list is drawn over the chart, not clipped by the scrolling filter bar', async ({ harness }) => {
+    await harness.openBlank();
+    const viz = await harness.mount({
+      attrs: { height: '520' },
+      children: [
+        { tag: 'trace-filter', attrs: { field: 'serviceName', label: 'Services', type: 'multiselect', source: 'local', 'options-source': 'auto' } },
+      ],
+      traceData: SAMPLE_TRACE,
+    });
+
+    const panel = viz.locator('[data-filter-field="serviceName"] [role="listbox"]');
+    await viz.locator('[data-filter-field="serviceName"] button[aria-haspopup="listbox"]').click();
+    await expect(panel).toBeVisible();
+
+    // the list is taller than the bar: its last option lies below the bar, over the chart, it is what a
+    // click there reaches, and the bar has not scrolled its labels away
+    const seen = await viz.evaluate((el) => {
+      const root = el.shadowRoot;
+      const barElement = root?.querySelector('[part="filter-bar"]');
+      const option = root?.querySelector('[data-filter-field="serviceName"] [role="listbox"] label:last-of-type');
+      if (root == null || barElement == null || option == null) return null;
+      const box = option.getBoundingClientRect();
+      const target = root.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return { belowBar: box.top > barElement.getBoundingClientRect().bottom, reached: target?.closest('[role="listbox"]') != null, barScroll: barElement.scrollTop };
+    });
+    expect(seen).toEqual({ belowBar: true, reached: true, barScroll: 0 });
+
+    await panel.locator('label').last().click();
+    await expect(viz.locator('[role="status"][aria-live="polite"]')).toHaveText(/of 5 spans match/);
+  });
+
+  test('open multiselect list stays open and keeps its scroll when the bar is rebuilt', async ({ harness }) => {
+    await harness.openBlank();
+    const options = Array.from({ length: 30 }, (_, i) => `service-${i}`);
+    const viz = await harness.mount({
+      attrs: { height: '520' },
+      children: [
+        { tag: 'trace-filter', attrs: { field: 'serviceName', label: 'Services', type: 'multiselect', source: 'local', options: JSON.stringify(options) } },
+      ],
+      traceData: SAMPLE_TRACE,
+    });
+
+    const panel = viz.locator('[data-filter-field="serviceName"] [role="listbox"]');
+    await viz.locator('[data-filter-field="serviceName"] button[aria-haspopup="listbox"]').click();
+    await expect(panel).toBeVisible();
+    await panel.evaluate((el) => { el.scrollTop = 200; });
+
+    // a new filter changes the configs, so the bar is drawn again with a new list
+    await viz.evaluate((el) => {
+      const f = document.createElement('trace-filter');
+      f.setAttribute('field', 'hasError');
+      f.setAttribute('label', 'Errors');
+      f.setAttribute('type', 'checkbox');
+      f.setAttribute('source', 'local');
+      el.append(f);
+    });
+    await expect(viz.locator('[data-filter-field="hasError"]')).toBeVisible();
+    await expect(panel).toBeVisible();
+    expect(await panel.evaluate((el) => el.scrollTop)).toBe(200);
   });
 
   test('datetime-range filter populates auto-range bounds and narrows spans by start time', async ({ harness }) => {
@@ -217,9 +278,16 @@ test.describe('Interactive filter bar', () => {
     const panel = wrapper.locator('[role="listbox"]');
 
     await trigger.click();
-    await expect(panel).toHaveAttribute('data-open', 'true');
+    await expect(panel).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(panel).toHaveAttribute('data-open', 'false');
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    // Escape with the focus on a checkbox in the list gives the focus back to the trigger too
+    await trigger.click();
+    await panel.locator('input[type="checkbox"]').first().focus();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
     await expect(trigger).toBeFocused();
 
     // Focusing text input while a live filter mutation triggers rebuild preserves focus & caret
