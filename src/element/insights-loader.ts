@@ -25,9 +25,7 @@ export function insightsLoader(root: ShadowRoot): () => Promise<InsightsApi<Insi
     const chunk = await insightsChunk.load();
     return {
       detectInsights: chunk.detectInsights,
-      analyzeTrace: chunk.analyzeTrace,
-      urlAdvisor: chunk.urlAdvisor,
-      chromeAdvisor: chunk.chromeAdvisor,
+      createAnalysis: (onAnswer) => chunk.createAnalysisSession(onAnswer),
       createPanel: (events: InsightsPanelEvents) => chunk.createInsightsPanel(events, root),
     };
   };

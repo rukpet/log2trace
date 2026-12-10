@@ -3,31 +3,28 @@
  *
  * - With `insights` set it loads the panel's file (`log2trace-insights.js`, see `shell/insights/chunk.ts`),
  *   computes the findings with the detectors in it, and recomputes them whenever new data arrives.
- * - The AI analysis is asked for only by a call to {@link InsightsController.analyze} (the panel's button, or
- *   the page). It belongs to the trace that was on screen when it was asked for: new data, another model,
- *   `insights` removed or the element removed aborts it and drops the answer.
+ * - The AI analysis is asked for only by {@link InsightsController.analyze} (the panel's button, or the page).
+ *   The request itself runs in the file's `AnalysisSession` (`shell/insights/analysis.ts`); the controller
+ *   says when to ask which model, and clears the session when the answer stops belonging to the trace on screen
+ *   (new data, another model, `insights` or the element removed).
  * - Choosing a finding selects its spans in the store and has the active view bring them into view.
  *
- * It draws nothing itself: the panel is a file of its own, and the host (the element) puts it in the page.
- * It is tested in Node with a fake panel and a fake advisor.
+ * It draws nothing itself: the panel and the session are in a file of their own, and the host (the element)
+ * puts the panel in the page. It is tested in Node with a fake panel and a fake model.
  */
 
-import { API_ORIGIN, Slice, touches, type ChangeSet, type SpanId } from '../core/index.ts';
-import type { AiAnalysis, AiFinding, Insight, InsightDetector } from '../core/insights/index.ts';
+import { Slice, touches, type ChangeSet, type SpanId } from '../core/index.ts';
+import type { AiAnalysis, Insight } from '../core/insights/index.ts';
 import type { SpanIndex } from '../core/span-index.ts';
 import { highestSeverity } from '../shell/insights-model.ts';
+import type { AnalysisSession } from '../shell/insights/analysis.ts';
 import type { AiPhase, InsightsPanelState } from '../shell/insights/model.ts';
 import type { AnalyzeCallback, InsightsApi, InsightsHost, InsightsPanelLike } from './insights-host.ts';
-import { advisorOf, advisorSettingOf, DETECTOR_NAMES, detectorsOf, failedAnalysis, MAX_EXPANDED } from './insights-settings.ts';
+import { selectSpans, spansOfFinding } from './insights-selection.ts';
+import { advisorSettingOf, createDetectorReader } from './insights-settings.ts';
 
 export type { AnalyzeCallback, InsightsApi, InsightsHost, InsightsPanelLike } from './insights-host.ts';
 export { DETECTOR_NAMES } from './insights-settings.ts';
-
-/** A running analysis. */
-interface Run {
-  readonly promise: Promise<AiAnalysis | null>;
-  readonly abort: AbortController;
-}
 
 /** The controller of one element's insights. */
 export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike> {
@@ -36,8 +33,8 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
   private api: InsightsApi<P> | null = null;
   private panel: P | null = null;
   private findings: readonly Insight[] = [];
-  private result: AiAnalysis | null = null;
-  private run: Run | null = null;
+  /** The request that runs and the last answer: made with the code, so a page without `insights` never has it. */
+  private session: AnalysisSession | null = null;
   private failure: string | null = null;
   /** The code is being loaded; settles (never rejects) when the try is over. */
   private loading: Promise<void> | null = null;
@@ -56,8 +53,7 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
   private focused: string | null = null;
   /** Whether the controller is making a selection itself (the change it causes is not the user's). */
   private selectingNow = false;
-  /** The unknown detector names last warned about, so a list is warned about once. */
-  private warnedAbout = '';
+  private readonly readDetectors = createDetectorReader();
 
   /**
    * @param host - The element.
@@ -76,15 +72,16 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
 
   /** The last answer of the model (a failure included) for the trace on screen, or `null`. */
   get aiAnalysis(): AiAnalysis | null {
-    return this.result;
+    return this.session?.result ?? null;
   }
 
   /** Where the AI analysis stands. */
   get aiPhase(): AiPhase {
     if (this.advisorSetting() === null) return 'none';
-    if (this.run !== null) return 'running';
-    if (this.result === null) return 'idle';
-    return this.result.error === undefined ? 'done' : 'failed';
+    if (this.session?.running === true) return 'running';
+    const result = this.aiAnalysis;
+    if (result === null) return 'idle';
+    return result.error === undefined ? 'done' : 'failed';
   }
 
   /** Why the panel's code could not be loaded, until a later try succeeds; `null` when it loaded or is not wanted. */
@@ -131,48 +128,34 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
    *   is off, there is no model or no trace, or the analysis was cancelled or outdated before it finished. Never rejects.
    */
   analyze(): Promise<AiAnalysis | null> {
-    return this.run?.promise ?? this.begin();
+    const session = this.session;
+    return session?.running === true ? this.ask(session) : this.begin();
   }
 
   /** Start an analysis: wait for the code if it is on its way, then ask the model. */
   private async begin(): Promise<AiAnalysis | null> {
     if (!this.started || !this.enabled()) return null;
-    if (this.api === null) {
+    if (this.session === null) {
       this.requestApi();
       await this.loading;
-      const started = this.running();
-      if (started !== null) return started.promise;
     }
-    const api = this.api;
-    const advisor = this.advisor();
-    const { index, generation } = this.host.store.state.data;
-    if (api === null || advisor === null || index.size === 0 || !this.started || !this.enabled()) return null;
-
-    const abort = new AbortController();
-    const run: Run = {
-      abort,
-      // `analyzeTrace` never rejects; a chunk of another build or a fake might, and the run must end all the same
-      promise: api.analyzeTrace(index, this.findings, advisor, { signal: abort.signal }).then(
-        (analysis) => this.finish(run, analysis, generation),
-        (error: unknown) => this.finish(run, failedAnalysis(error), generation),
-      ),
-    };
-    this.run = run;
-    this.updatePanel();
-    return run.promise;
+    const session = this.session as AnalysisSession | null; // the code may have arrived while waiting
+    return session === null || !this.started || !this.enabled() ? null : this.ask(session);
   }
 
-  /** The analysis that is running now; a method so that the type checker does not keep what it knew before an await. */
-  private running(): Run | null {
-    return this.run;
+  /** Ask the model about the trace on screen; the session hands back the request that is running, if there is one. */
+  private ask(session: AnalysisSession): Promise<AiAnalysis | null> {
+    const { index, generation } = this.host.store.state.data;
+    const joined = session.running;
+    const answer = session.analyze(index, this.findings, this.advisorSetting(), () => this.host.store.state.data.generation === generation);
+    if (!joined && session.running) this.updatePanel();
+    return answer;
   }
 
   /** Stop the analysis that is running, if any; what was answered before stays. Nothing is reported for it. */
   cancel(): void {
-    const run = this.run;
-    if (run === null) return;
-    this.run = null; // first, so that the cancelled answer that follows is not taken for a result
-    run.abort.abort();
+    if (this.session?.running !== true) return;
+    this.session.cancel();
     this.updatePanel();
   }
 
@@ -185,10 +168,7 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
   focusInsight(id: string): boolean {
     const found = this.findFinding(id);
     if (found === undefined) return false;
-    const { index } = this.host.store.state.data;
-    const known = found.spans.filter((span) => index.spans.has(span));
-    const primary = found.primary !== null && index.spans.has(found.primary) ? found.primary : known[0] ?? null;
-    const spans = primary === null ? [] : [primary, ...known.filter((span) => span !== primary)];
+    const { spans, primary } = spansOfFinding(found, this.host.store.state.data.index);
     if (primary !== null) this.select(spans, primary);
     this.focused = id;
     this.updatePanel();
@@ -214,38 +194,18 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
     this.shutdown();
   }
 
-  // ---------------------------------------------------------------------------
-
   private enabled(): boolean {
     return this.host.config().insights !== undefined;
   }
 
-  /**
-   * The detectors the `insights` list names: all when it is just present, says none, or names none that exist
-   * (`insights="error"` must not report a clean trace), with a warning for the names that are not detectors.
-   */
-  private detectors(): readonly InsightDetector[] | undefined {
-    const { detectors, unknown } = detectorsOf(this.host.config().insights);
-    const key = unknown.join(',');
-    if (unknown.length > 0 && key !== this.warnedAbout) {
-      this.warnedAbout = key;
-      console.warn(`<trace-visualizer>: insights names no detector "${unknown.join('", "')}" (known: ${DETECTOR_NAMES.join(', ')})`);
-    }
-    return detectors;
-  }
-
+  /** The detectors the `insights` list names, as a text to compare (`*`: all of them). */
   private detectorKey(): string {
-    return this.detectors()?.join(',') ?? '*';
+    return this.readDetectors(this.host.config().insights)?.join(',') ?? '*';
   }
 
   /** The model that is asked: the callback, else the attribute's text; `null` for none. */
   private advisorSetting(): AnalyzeCallback | string | null {
     return advisorSettingOf(this.host.analyzeCallback(), this.host.config());
-  }
-
-  /** The model as a function; `null` when there is none or the code that makes it has not arrived. */
-  private advisor(): AnalyzeCallback | null {
-    return advisorOf(this.advisorSetting(), this.api);
   }
 
   /** Another model than before: what was asked of the old one is aborted and its answer dropped. */
@@ -256,12 +216,10 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
     this.abortAndClear();
   }
 
+  /** Abort the request and drop the answer: it is not about what is on screen any more. */
   private abortAndClear(): void {
-    const run = this.run;
-    this.run = null;
-    this.result = null;
+    this.session?.clear();
     this.forgetAiFocus();
-    run?.abort.abort();
     this.updatePanel();
   }
 
@@ -273,6 +231,7 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
         if (epoch !== this.epoch) return;
         this.loading = null;
         this.api = api;
+        this.session = api.createAnalysis((analysis) => this.answered(analysis));
         this.setFailure(null);
         this.ensurePanel();
         this.compute();
@@ -288,7 +247,6 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
 
   private ensurePanel(): void {
     if (this.panel !== null || this.api === null) return;
-    const store = this.host.store;
     this.panel = this.api.createPanel({
       onFocusInsight: (id) => void this.focusInsight(id),
       onZoom: (id) => this.zoom(id),
@@ -297,7 +255,7 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
       onCancel: () => this.cancel(),
       onEscape: () => this.host.focusView(),
     });
-    this.generation = store.state.data.generation;
+    this.generation = this.host.store.state.data.generation;
     this.panel.update(this.panelState());
     this.host.panelReady(this.panel);
   }
@@ -307,7 +265,7 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
     const api = this.api;
     if (api === null || !this.enabled()) return;
     const { index, generation } = this.host.store.state.data;
-    const detectors = this.detectors();
+    const detectors = this.readDetectors(this.host.config().insights);
     this.findings = api.detectInsights(index, detectors === undefined ? {} : { detectors });
     this.computedFor = index;
     this.computedWith = this.detectorKey();
@@ -332,18 +290,14 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
     if (index !== this.computedFor) this.compute();
   }
 
-  /** An answer arrived: keep it unless it was cancelled, replaced, or is about a trace that has gone. */
-  private finish(run: Run, analysis: AiAnalysis, generation: number): AiAnalysis | null {
-    if (this.run !== run || this.host.store.state.data.generation !== generation) return null;
-    this.run = null;
-    this.result = analysis;
+  /** The session kept an answer (it drops the cancelled, replaced and outdated ones): show it and tell the page. */
+  private answered(analysis: AiAnalysis): void {
     this.forgetAiFocus(); // `ai:2` of a new answer is another card than the one that was chosen
     try {
       this.updatePanel();
     } finally {
       this.host.dispatch('trace-analyzed', { analysis });
     }
-    return analysis;
   }
 
   /** The chosen finding was the model's: its answer is gone or replaced, so no card is the current one. */
@@ -351,19 +305,11 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
     if (this.focused?.startsWith('ai:') === true) this.focused = null;
   }
 
-  /** Select spans as the panel's choice does: the main one has its ancestors opened and is brought into view. */
+  /** Select spans as the panel's choice does (see {@link selectSpans}); the change it causes is not the user's. */
   private select(spans: readonly SpanId[], primary: SpanId): void {
-    const store = this.host.store;
     this.selectingNow = true;
     try {
-      this.host.selecting(() => {
-        // every selected span is to be seen, not only the main one (a few dozen at most: a long list is a summary)
-        for (const span of spans.slice(0, MAX_EXPANDED)) store.expandAncestors(span, { origin: API_ORIGIN });
-        store.setSelection(spans, { origin: API_ORIGIN, primary });
-        // the rows change when ancestors expand: bring the view up to date before it looks for the span
-        store.flushSync();
-        this.host.reveal(primary);
-      });
+      selectSpans(this.host, spans, primary);
     } finally {
       this.selectingNow = false;
     }
@@ -378,11 +324,11 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
   }
 
   private findFinding(id: string): Pick<Insight, 'spans' | 'primary'> | undefined {
-    return this.findings.find((insight) => insight.id === id) ?? this.result?.findings.find((finding: AiFinding) => finding.id === id);
+    return this.findings.find((insight) => insight.id === id) ?? this.aiAnalysis?.findings.find((finding) => finding.id === id);
   }
 
   private panelState(): InsightsPanelState {
-    return { index: this.host.store.state.data.index, insights: this.findings, ai: { phase: this.aiPhase, analysis: this.result }, current: this.focused };
+    return { index: this.host.store.state.data.index, insights: this.findings, ai: { phase: this.aiPhase, analysis: this.aiAnalysis }, current: this.focused };
   }
 
   private updatePanel(): void {
@@ -403,11 +349,8 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
     this.epoch++;
     this.started = false;
     this.loading = null;
-    const run = this.run;
-    this.run = null;
-    run?.abort.abort();
+    this.session?.clear(); // the session stays: it comes with the code, which stays too
     const hadFindings = this.findings.length > 0;
-    this.result = null;
     this.findings = [];
     this.computedFor = null;
     this.focused = null;
