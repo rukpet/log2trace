@@ -282,7 +282,7 @@ export function initGuideShell() {
 // ---------------------------------------------------------------------------
 
 export function createEventConsole(container, vizEl, { maxEntries = 80 } = {}) {
-  const activeTypes = new Set(['trace-loaded', 'span-selected', 'filter-changed', 'view-changed', 'mapping-applied', 'mapping-advised', 'api-call']);
+  const activeTypes = new Set(['trace-loaded', 'span-selected', 'filter-changed', 'view-changed', 'mapping-applied', 'mapping-advised', 'insights-changed', 'insight-selected', 'trace-analyzed', 'api-call']);
   let count = 0;
 
   container.classList.add('event-console');
@@ -296,6 +296,9 @@ export function createEventConsole(container, vizEl, { maxEntries = 80 } = {}) {
         <button type="button" class="ev-chip" data-ev-toggle="view-changed" aria-pressed="true">view-changed</button>
         <button type="button" class="ev-chip" data-ev-toggle="mapping-applied" aria-pressed="true">mapping-applied</button>
         <button type="button" class="ev-chip" data-ev-toggle="mapping-advised" aria-pressed="true">mapping-advised</button>
+        <button type="button" class="ev-chip" data-ev-toggle="insights-changed" aria-pressed="true">insights-changed</button>
+        <button type="button" class="ev-chip" data-ev-toggle="insight-selected" aria-pressed="true">insight-selected</button>
+        <button type="button" class="ev-chip" data-ev-toggle="trace-analyzed" aria-pressed="true">trace-analyzed</button>
       </div>
       <div style="display:inline-flex;align-items:center;gap:0.5rem">
         <span data-ev-count style="font-variant-numeric:tabular-nums">0 events</span>
@@ -399,6 +402,20 @@ export function createEventConsole(container, vizEl, { maxEntries = 80 } = {}) {
     el.addEventListener('mapping-advised', (e) => {
       const { changed, source, error } = e.detail;
       push('mapping-advised', { changed, source, ...(error ? { error } : {}) });
+    });
+    // insights: the findings were computed again, a card was chosen (it selects spans without span-selected), the model answered
+    el.addEventListener('insights-changed', (e) => {
+      const insights = e.detail.insights ?? [];
+      push('insights-changed', { count: insights.length, ids: insights.slice(0, 5).map((insight) => insight.id) });
+    });
+    el.addEventListener('insight-selected', (e) => {
+      const { id, spans = [], primary } = e.detail;
+      push('insight-selected', { id, primary, spanCount: spans.length });
+    });
+    el.addEventListener('trace-analyzed', (e) => {
+      const { summary, findings = [], error, sent } = e.detail.analysis ?? {};
+      const briefBytes = sent ? new TextEncoder().encode(JSON.stringify(sent.brief)).length : 0;
+      push('trace-analyzed', error ? { error, briefBytes } : { findings: findings.length, summary: summary?.slice(0, 80), briefBytes });
     });
   }
 

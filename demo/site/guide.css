@@ -1068,6 +1068,9 @@ textarea:focus-visible {
 .event-badge[data-ev="view-changed"] { background: hsla(180 65% 48% / 0.18); color: hsl(180 70% 68%); }
 .event-badge[data-ev="mapping-applied"] { background: hsla(270 70% 62% / 0.18); color: hsl(270 80% 80%); }
 .event-badge[data-ev="mapping-advised"] { background: hsla(300 60% 60% / 0.18); color: hsl(300 70% 80%); }
+.event-badge[data-ev="insights-changed"] { background: hsla(10 80% 58% / 0.18); color: hsl(10 85% 76%); }
+.event-badge[data-ev="insight-selected"] { background: hsla(340 70% 60% / 0.18); color: hsl(340 80% 80%); }
+.event-badge[data-ev="trace-analyzed"] { background: hsla(200 75% 55% / 0.18); color: hsl(200 85% 75%); }
 .event-badge[data-ev="api-call"] { background: hsla(215 25% 60% / 0.2); color: hsl(214 30% 82%); }
 
 .event-payload {
