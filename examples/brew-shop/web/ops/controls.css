@@ -1,0 +1,24 @@
+/* Controls page: fault injection and jobs on the left, the log stream on the right. */
+.admin { display: grid; grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 16px; padding: 16px 20px 24px; max-width: 1400px; margin: 0 auto; align-items: start; }
+.admin > .stream { grid-column: 2; grid-row: 1 / span 2; }
+.card > header { margin-bottom: 8px; }
+.card > header .spacer { flex: 1; }
+.card h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.switches, .ops-actions { display: grid; gap: 12px; }
+.switches .switch .label { font-weight: 500; }
+.action-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.action progress { width: 100%; height: 6px; margin-top: 6px; accent-color: var(--accent); }
+.action .hint { display: block; margin-top: 4px; }
+
+.stream-lines { margin: 0; height: calc(100vh - 150px); min-height: 320px; overflow: auto; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font-size: 11.5px; line-height: 1.5; }
+.log-line { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
+.t-key { color: var(--accent); }
+.t-str { color: var(--ok); }
+.t-num { color: var(--warn); }
+.t-nil { color: var(--muted); }
+
+@media (max-width: 900px) {
+  .admin { grid-template-columns: 1fr; }
+  .admin > .stream { grid-column: 1; grid-row: auto; }
+  .stream-lines { height: 320px; }
+}

@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { allProcesses, portOf } from '../lib/ports.js';
 
 const brewShop = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -15,11 +16,11 @@ const isFree = port => new Promise(resolve => {
   probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(true)));
 });
 
-/** A base number whose web port, gateway port and service ports are all free. */
+/** A base number whose shop, ops and service ports are all free. */
 async function findFreeBase() {
   for (let attempt = 0; attempt < 50; attempt++) {
     const base = 20000 + Math.floor(Math.random() * 25000);
-    const ports = [base, ...Array.from({ length: 12 }, (_, i) => base + 100 + i)];
+    const ports = allProcesses(base).map(p => p.port);
     if ((await Promise.all(ports.map(isFree))).every(Boolean)) return base;
   }
   throw new Error('no free port range found');
@@ -55,19 +56,31 @@ export async function startShop({ scale = 0.2 } = {}) {
     new Promise((_, reject) => { startTimer = setTimeout(() => reject(new Error(`shop did not start:\n${output}`)), 20000); }),
   ]).catch(async e => { child.kill(); throw e; }).finally(() => clearTimeout(startTimer));
 
+  const shopPort = portOf('shop', base);
+  const opsPort = portOf('ops', base);
+  /** JSON call through a web server's proxy to the gateway: `${prefix}${path}` on `port`. */
+  const call = (port, prefix) => async (path, init = {}) => {
+    const res = await fetch(`http://127.0.0.1:${port}${prefix}${path}`, {
+      ...init,
+      headers: { 'content-type': 'application/json' },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+
   const shop = {
     base,
+    shopPort,
+    opsPort,
     logDir,
-    web: path => `http://127.0.0.1:${base}${path}`,
-    /** JSON call through the web server's proxy to the gateway (/api/shop/...). */
-    async shop(path, init = {}) {
-      const res = await fetch(shop.web(`/api/shop${path}`), {
-        ...init,
-        headers: { 'content-type': 'application/json' },
-        body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      });
-      return { status: res.status, body: await res.json() };
-    },
+    /** URL on the customer-facing shop's server. */
+    web: path => `http://127.0.0.1:${shopPort}${path}`,
+    /** URL on the ops console's server (pages, /lib, the log collector). */
+    opsWeb: path => `http://127.0.0.1:${opsPort}${path}`,
+    /** The shop's gateway routes (/api/shop/...: menu, orders). */
+    shop: call(shopPort, '/api/shop'),
+    /** The ops console's gateway routes (/api/ops/...: orders, chaos, rush, settlement). */
+    ops: call(opsPort, '/api/ops'),
     async stop() {
       child.send({ type: 'stop' });
       await Promise.race([exited, sleep(3000)]);

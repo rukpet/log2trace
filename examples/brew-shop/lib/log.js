@@ -11,7 +11,7 @@
 //   ctx.try   attempt number       err  null or {code}     fin  optional end time (epoch micros)
 //
 // There is no span id anywhere: the library groups lines by (service, op, try) and
-// finds the parent from (from, up). See web/public/mappings.js.
+// finds the parent from (from, up). See web/ops/mappings.js.
 
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';

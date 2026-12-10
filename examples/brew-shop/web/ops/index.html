@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orders · Operations</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/ops.css">
+  <link rel="stylesheet" href="/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Brew <span>&amp;</span> Co.<small>Operations</small></a>
+    <nav class="topnav" aria-label="Operations">
+      <a href="/" aria-current="page">Orders</a>
+      <a href="/jobs">Batch jobs</a>
+      <a href="/controls">Controls</a>
+    </nav>
+    <span class="spacer"></span>
+    <button class="btn small" id="theme-toggle" type="button">Dark mode</button>
+  </header>
+
+  <main class="stage with-side">
+    <div class="toolbar">
+      <div class="statusbar" id="statusbar" role="status"></div>
+      <label class="switch"><input type="checkbox" id="follow"><span class="track"></span>
+        <span><span class="label">Auto-refresh</span></span></label>
+    </div>
+
+    <trace-visualizer id="viz" full-width show-legend insights insights-advisor="/api/insights-advice"
+        trace-id-field="ctx.corr"
+        span-group-fields="svc.n,ctx.op,ctx.try"
+        span-name-field="ctx.op"
+        service-name-field="svc.n"
+        timestamp-field="@t"
+        end-time-field="fin"
+        status-code-field="err.code"
+        parent-span-lookup-fields="ctx.from,ctx.up"
+        default-span-kind="Internal"
+        kind-colors='{"Server":"#5b8c5a","Client":"#c9822f","Producer":"#8e5c9a","Consumer":"#b8503f","Internal":"#5a7fa6","Unspecified":"#8a8178"}'>
+      <span-kind-rule kind="Server" match-field="ctx.k" match-value="srv"></span-kind-rule>
+      <span-kind-rule kind="Client" match-field="ctx.k" match-value="cli"></span-kind-rule>
+      <span-kind-rule kind="Producer" match-field="ctx.k" match-value="pub"></span-kind-rule>
+      <span-kind-rule kind="Consumer" match-field="ctx.k" match-value="sub"></span-kind-rule>
+
+      <trace-filter field="@t" label="Time range" type="datetime-range" source="external" width="300"></trace-filter>
+      <trace-filter field="svc.n" label="Services" type="multiselect" source="external" target="log" options-source="auto" width="170" placeholder="All services"></trace-filter>
+      <trace-filter field="hasError" label="Errors only" type="checkbox" source="external"></trace-filter>
+      <trace-filter field="order.id" label="Order id" type="text" source="external" target="log" width="130" placeholder="A-XXXX-0001"></trace-filter>
+      <trace-filter field="*" label="Search" type="text" source="local" width="190" debounce="250" placeholder="any field"></trace-filter>
+
+      <trace-view type="waterfall" active></trace-view>
+      <trace-view type="lanes" peers="true"></trace-view>
+      <trace-view type="flame"></trace-view>
+      <trace-view type="service"></trace-view>
+      <trace-view type="sequence" returns="errors"></trace-view>
+      <trace-view type="stats" sort="p95" group-by="service-operation"></trace-view>
+    </trace-visualizer>
+
+    <aside class="side" aria-label="Side panels">
+      <section class="panel" aria-labelledby="orders-title">
+        <header><h2 id="orders-title">Recent orders</h2></header>
+        <ul id="orders" class="orders-list"></ul>
+        <p class="hint" id="orders-empty">No orders yet.</p>
+      </section>
+    </aside>
+  </main>
+
+  <script type="module" src="/page-orders.js"></script>
+</body>
+</html>

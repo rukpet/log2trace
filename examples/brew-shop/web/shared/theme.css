@@ -1,4 +1,4 @@
-/* Brew & Co.: shared look of the shop and the Ops console. Warm paper in light mode,
+/* Brew & Co.: shared look of the shop and the ops console. Warm paper in light mode,
    espresso in dark mode. No external fonts or images. */
 
 :root {
@@ -54,11 +54,6 @@ kbd { background: var(--surface-2); border: 1px solid var(--border); border-bott
 .topbar { display: flex; align-items: center; gap: 18px; padding: 10px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
 .brand { font-weight: 700; font-size: 17px; letter-spacing: 0.01em; text-decoration: none; color: var(--text); }
 .brand span { color: var(--accent); }
-.brand small { font-weight: 500; color: var(--muted); font-size: 13px; margin-left: 8px; }
-.topnav { display: flex; gap: 4px; margin-left: 8px; }
-.topnav a { padding: 5px 11px; border-radius: 999px; text-decoration: none; color: var(--muted); font-weight: 500; }
-.topnav a:hover { background: var(--surface-2); color: var(--text); }
-.topnav a[aria-current='page'] { background: var(--accent-soft); color: var(--accent); }
 .spacer { flex: 1; }
 
 /* controls */

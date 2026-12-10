@@ -3,7 +3,7 @@
 import { strict as assert } from 'node:assert';
 import http from 'node:http';
 import { after, before, test } from 'node:test';
-import { ORDERS_MAPPING } from '../web/public/mappings.js';
+import { ORDERS_MAPPING } from '../web/ops/mappings.js';
 import { describeSpans, loadTransform, readLogs } from './tree.js';
 import { startShop, waitFor } from './harness.js';
 
@@ -20,8 +20,8 @@ before(async () => {
 });
 after(() => shop?.stop());
 
-const chaos = patch => shop.shop('/chaos', { method: 'POST', body: patch });
-const allOrders = async () => (await shop.shop('/orders')).body;
+const chaos = patch => shop.ops('/chaos', { method: 'POST', body: patch });
+const allOrders = async () => (await shop.ops('/orders')).body;
 const statusOf = async orderId => (await allOrders()).find(o => o.orderId === orderId)?.status;
 
 /** Spans of one order, read from the log files, as {id: span} plus the raw lines. */
@@ -149,7 +149,7 @@ test('flaky inventory: the retry is a second, separate span', () => {
 });
 
 test('the collector returns whole traces over HTTP', async () => {
-  const query = async q => (await fetch(shop.web(`/api/logs?${q}`))).json();
+  const query = async q => (await fetch(shop.opsWeb(`/api/logs?${q}`))).json();
   const corr = orders.normal.reply.body.corr;
   const own = readLogs(shop.logDir).filter(l => l.ctx.corr === corr);
 
@@ -171,24 +171,75 @@ test('the collector returns whole traces over HTTP', async () => {
   assert.equal((await query('limit=1').then(r => new Set(r.map(l => l.ctx.corr)))).size, 1);
   assert.deepEqual(await query('dataset=settlement'), []);
 
-  const tail = await (await fetch(shop.web('/api/tail?n=5'))).json();
+  const tail = await (await fetch(shop.opsWeb('/api/tail?n=5'))).json();
   assert.equal(tail.length, 5);
   assert.ok(tail.every(line => JSON.parse(line)['@t']));
 });
 
-test('the web server serves the built library and refuses path traversal', async () => {
-  assert.equal((await fetch(shop.web('/lib/core.js'))).status, 200);
+test('the ops server serves the built library and refuses path traversal', async () => {
+  assert.equal((await fetch(shop.opsWeb('/lib/core.js'))).status, 200);
   // fetch() would tidy "..", so send the raw path
-  const status = path => new Promise(resolve => {
-    http.get({ host: '127.0.0.1', port: shop.base, path }, res => { res.resume(); resolve(res.statusCode); });
+  const status = (port, path) => new Promise(resolve => {
+    http.get({ host: '127.0.0.1', port, path }, res => { res.resume(); resolve(res.statusCode); });
   });
-  assert.equal(await status('/lib/%2e%2e/package.json'), 403);
-  assert.equal(await status('/lib/..%2f..%2fpackage.json'), 403);
-  assert.equal(await status('/%2e%2e/%2e%2e/package.json'), 403);
+  assert.equal(await status(shop.opsPort, '/lib/%2e%2e/package.json'), 403);
+  assert.equal(await status(shop.opsPort, '/lib/..%2f..%2fpackage.json'), 403);
+  for (const port of [shop.opsPort, shop.shopPort]) assert.equal(await status(port, '/%2e%2e/%2e%2e/package.json'), 403);
+});
+
+test('the shop and the ops console are separate apps', async () => {
+  const get = async url => (await fetch(url)).status;
+  // each serves its own pages and what they load
+  for (const path of ['/', '/shop.js', '/shop-orders.js', '/shop.css', '/dom.js', '/theme.css', '/health']) assert.equal(await get(shop.web(path)), 200, `shop ${path}`);
+  for (const path of ['/', '/jobs', '/controls', '/page-orders.js', '/page-jobs.js', '/page-controls.js', '/console-page.js', '/console-controls.js', '/console-orders.js',
+    '/console-stream.js', '/console-data.js', '/console-deeplink.js', '/console-filters.js', '/console-status.js', '/ops.css', '/console.css', '/controls.css',
+    '/mappings.js', '/dom.js', '/theme.css', '/health']) {
+    assert.equal(await get(shop.opsWeb(path)), 200, `ops ${path}`);
+  }
+  // and nothing of the other one
+  for (const path of ['/jobs', '/controls', '/console-page.js', '/mappings.js', '/lib/core.js', '/api/logs', '/api/tail', '/api/ops/chaos', '/api/shop/chaos', '/api/shop/rush', '/api/shop/settlement/run']) {
+    assert.equal(await get(shop.web(path)), 404, `shop ${path}`);
+  }
+  for (const path of ['/shop.js', '/shop-orders.js', '/api/shop/menu', '/api/shop/orders']) assert.equal(await get(shop.opsWeb(path)), 404, `ops ${path}`);
+  assert.equal((await fetch(shop.web('/api/logs'), { method: 'DELETE' })).status, 404);
+  const [page, consolePage] = await Promise.all([fetch(shop.web('/')).then(r => r.text()), fetch(shop.opsWeb('/')).then(r => r.text())]);
+  assert.ok(!/console|ops/i.test(page.replace(/<link[^>]*>/g, '')), 'the shop page does not mention the console');
+  assert.ok(!consolePage.includes('localhost') && !/:\d{4}/.test(consolePage), 'the console page does not link to the shop');
+});
+
+test('a customer sees only their own orders; the console sees all', async () => {
+  const mine = orders.normal.reply.body.orderId;
+  const list = (await shop.shop(`/orders?ids=${mine}`)).body;
+  assert.deepEqual(list.map(o => o.orderId), [mine]);
+  assert.ok((await shop.ops('/orders?limit=100')).body.length >= 2);
+  // the shop port never lists orders it was not asked for by id
+  assert.equal((await fetch(shop.web('/api/shop/orders'))).status, 400);
+  assert.equal((await fetch(shop.web('/api/shop/orders?limit=100'))).status, 400);
+});
+
+test('the ops API refuses other sites and other host names', async () => {
+  const cross = await fetch(shop.opsWeb('/api/ops/chaos'), {
+    method: 'POST', headers: { 'content-type': 'text/plain', origin: 'http://evil.example' }, body: '{"declineCards":true}',
+  });
+  assert.equal(cross.status, 403);
+  assert.equal((await shop.ops('/chaos')).body.declineCards, false);
+  const rebound = await new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: new URL(shop.opsWeb('/')).port, path: '/api/tail', headers: { host: 'brew.example.com' } }, res => resolve(res.statusCode)).on('error', reject);
+  });
+  assert.equal(rebound, 403);
 });
 
 test('DELETE /api/logs empties the logs and the order list', async () => {
-  assert.equal((await fetch(shop.web('/api/logs'), { method: 'DELETE' })).status, 200);
-  assert.deepEqual(await (await fetch(shop.web('/api/logs'))).json(), []);
+  assert.equal((await fetch(shop.opsWeb('/api/logs'), { method: 'DELETE' })).status, 200);
+  assert.deepEqual(await (await fetch(shop.opsWeb('/api/logs'))).json(), []);
   await waitFor(async () => (await allOrders()).length === 0, { what: 'the order list to clear' });
+});
+
+test('the services stamp lines with one clock: an order never splits into several roots', async () => {
+  // A callee that logged a few hundred microseconds before its caller would not be linked to it.
+  for (let i = 0; i < 8; i++) {
+    const reply = await shop.shop('/orders', { method: 'POST', body: { items: [{ id: 'espresso', qty: 1 }] } });
+    const { spans } = spansOf(reply.body.corr);
+    assert.equal(spans.filter(s => s.parent === null).length, 1, `order ${i + 1} has one root`);
+  }
 });

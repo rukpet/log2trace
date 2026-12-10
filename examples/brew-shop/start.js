@@ -1,9 +1,10 @@
-// Starts the whole shop: one Node process per service, plus the web/collector server.
+// Starts the whole shop: one Node process per service, the shop's web server and the
+// ops console's web server (which also collects the logs).
 //
-//   npm run build                       (the pages load the built library from dist/)
-//   node examples/brew-shop/start.js    then open http://localhost:4000
+//   npm run build                       (the console loads the built library from dist/)
+//   node examples/brew-shop/start.js    shop: http://localhost:4000, ops console: http://localhost:4400
 //
-// BREW_PORT_BASE=5000 moves everything (web 5000, gateway 5100, others 5101...).
+// BREW_PORT_BASE=5000 moves everything (shop 5000, gateway 5100, others 5101..., ops 5400).
 // Ctrl+C stops every process. A test can fork this file and send {type:'stop'}.
 
 import { fork } from 'node:child_process';
@@ -11,12 +12,15 @@ import net from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allProcesses, portBase, portOf } from './lib/ports.js';
+import { newClockAnchor } from './lib/util.js';
+import { findClaude } from './web/advice.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const processes = allProcesses().map(p => ({
   ...p,
-  file: p.name === 'web' ? join(here, 'web', 'server.js') : join(here, 'services', `${p.name}.js`),
+  file: p.name === 'shop' || p.name === 'ops' ? join(here, 'web', `${p.name}-server.js`) : join(here, 'services', `${p.name}.js`),
 }));
+const clock = process.env.BREW_CLOCK ?? newClockAnchor(); // one clock for all processes: see lib/util.js
 const children = [];
 let stopping = false;
 
@@ -66,7 +70,7 @@ async function main() {
   }
 
   for (const p of processes) {
-    const child = fork(p.file, [], { silent: true, env: process.env });
+    const child = fork(p.file, [], { silent: true, env: { ...process.env, BREW_CLOCK: clock } });
     prefixLines(p.name, child.stdout, process.stdout);
     prefixLines(p.name, child.stderr, process.stderr);
     child.on('exit', code => {
@@ -81,7 +85,7 @@ async function main() {
   }
 
   await Promise.all(processes.map(waitHealthy));
-  console.log(`\nBrew & Co. is open: http://localhost:${portOf('web')}  (Ctrl+C to close)\n`);
+  console.log(`\nShop:         http://localhost:${portOf('shop')}\nOps console:  http://localhost:${portOf('ops')}\nAI analysis:  ${findClaude() ? 'available (claude)' : 'not available (claude is not on PATH)'}\n\nCtrl+C to stop.\n`);
   process.send?.({ type: 'ready' });
 }
 

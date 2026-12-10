@@ -3,7 +3,7 @@
 //
 //   POST /orders              {items:[{id,qty}], customer?}  -> 201 {orderId, corr, cents, status:"brewing"}
 //                             declined card -> 402 {err:{code:"CARD_DECLINED"}, orderId, corr}
-//   GET  /orders?limit=       [{orderId, corr, status: placing|brewing|ready|failed, items, cents, placedAt, readyAt?, code?}] newest first
+//   GET  /orders?limit=&ids=  (ids: comma-separated order ids to keep) [{orderId, corr, status: placing|brewing|ready|failed, items, cents, placedAt, readyAt?, code?}] newest first
 //   GET  /menu                the menu (from the menu service)
 //   GET  /chaos               {slowCard, declineCards, flakyInventory, kitchenBacklog}
 //   POST /chaos               {<switch>: true|false, ...}  -> the new values
@@ -45,7 +45,10 @@ svc.route('POST', '/orders', 'orders.place', async (rc, body) => {
   prepare: rc => { rc.orderId = newOrderId(); rc.chaos = enabledChaos(); rc.from = 'client'; },
 });
 
-svc.raw('GET', '/orders', (req, res, url) => sendJson(res, 200, listOrders(Number(url.searchParams.get('limit')) || 100)));
+svc.raw('GET', '/orders', (req, res, url) => {
+  const ids = url.searchParams.get('ids');
+  sendJson(res, 200, listOrders(Number(url.searchParams.get('limit')) || 100, ids ? new Set(ids.split(',')) : null));
+});
 
 svc.raw('GET', '/menu', async (req, res) => {
   const upstream = await fetch(`http://127.0.0.1:${portOf('menu')}/items`);

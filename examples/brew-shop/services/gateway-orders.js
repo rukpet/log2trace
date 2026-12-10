@@ -12,7 +12,8 @@ let sequence = 0;
 const prefix = randomId('', 2).slice(0, 4).toUpperCase(); // different after every restart
 
 export function newOrderId() {
-  return `A-${prefix}-${String(++sequence).padStart(4, '0')}`;
+  // The random tail keeps ids unguessable: the shop lists orders by id.
+  return `A-${prefix}-${String(++sequence).padStart(4, '0')}-${randomId('', 2).slice(0, 3).toUpperCase()}`;
 }
 
 export function recordOrder(entry) {
@@ -29,8 +30,10 @@ export function setStatus(orderId, status) {
   return true;
 }
 
-export function listOrders(limit = 100) {
-  return [...orders.values()].reverse().slice(0, limit);
+/** Newest first; with `ids` only those orders (a customer's own), in the same order. */
+export function listOrders(limit = 100, ids = null) {
+  const all = [...orders.values()].reverse();
+  return (ids ? all.filter(entry => ids.has(entry.orderId)) : all).slice(0, limit);
 }
 
 export function resetOrders() {

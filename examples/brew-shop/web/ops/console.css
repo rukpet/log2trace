@@ -1,0 +1,40 @@
+/* Orders and Batch jobs pages: a toolbar, the library element large, an optional side area. */
+body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+.stage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px 14px; padding: 12px 16px 16px; }
+.stage.with-side { grid-template-columns: minmax(0, 1fr) 300px; }
+.toolbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; min-height: 26px; }
+.statusbar { flex: 1; display: flex; align-items: center; gap: 12px; font-size: 13px; }
+.toolbar .switch .label { font-weight: 500; }
+.status-main { font-weight: 600; }
+.status-main.bad { color: var(--err); }
+
+/* side area: recent orders (more panels can stack here) */
+.side { min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 12px; }
+.panel { min-height: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
+.panel > header h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.panel .hint { margin: 0; }
+.orders-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
+.order-row { display: grid; grid-template-columns: 1fr auto 62px 48px; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; text-align: left; cursor: pointer; font-size: 12px; }
+.order-row:hover { background: var(--surface-2); }
+.order-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.order-ms { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* The element takes its colours from the page, so light and dark follow the toggle. */
+trace-visualizer {
+  height: auto;
+  min-height: 0;
+  --l2t-color-background: var(--surface);
+  --l2t-color-surface: var(--surface-2);
+  --l2t-color-border: var(--border);
+  --l2t-color-text: var(--text);
+  --l2t-color-textMuted: var(--muted);
+  --l2t-color-accent: var(--accent);
+  --l2t-color-selection: var(--accent-soft);
+}
+
+@media (max-width: 900px) {
+  body { height: auto; overflow: auto; }
+  .stage, .stage.with-side { grid-template-columns: 1fr; grid-template-rows: auto; }
+  trace-visualizer { min-height: 80vh; }
+  .orders-list { max-height: 240px; }
+}

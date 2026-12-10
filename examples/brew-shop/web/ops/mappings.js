@@ -1,6 +1,7 @@
 // The explicit field mappings for the two datasets, as TransformConfig objects for
 // `transformLogs` (the same names, in kebab-case, are the <trace-visualizer> attributes).
-// Shared by the pages (served at /mappings.js) and the tests.
+// The pages write the same mappings as attributes in their HTML (index.html, jobs.html);
+// this file serves the recent-orders panel (served at /mappings.js) and the tests.
 
 /**
  * Orders (microservice logs).
@@ -31,7 +32,7 @@ export const ORDERS_MAPPING = {
 };
 
 /**
- * Nightly settlement (legacy batch logs): one line per step, no grouping, explicit ids.
+ * Settlement (legacy batch logs): one line per step, no grouping, explicit ids.
  * `job.up` equals the parent step's `job.id`.
  */
 export const SETTLEMENT_MAPPING = {

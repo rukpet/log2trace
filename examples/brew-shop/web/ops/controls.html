@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Controls · Operations</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/ops.css">
+  <link rel="stylesheet" href="/controls.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Brew <span>&amp;</span> Co.<small>Operations</small></a>
+    <nav class="topnav" aria-label="Operations">
+      <a href="/">Orders</a>
+      <a href="/jobs">Batch jobs</a>
+      <a href="/controls" aria-current="page">Controls</a>
+    </nav>
+    <span class="spacer"></span>
+    <button class="btn small" id="theme-toggle" type="button">Dark mode</button>
+  </header>
+
+  <main class="admin">
+    <section class="card" aria-labelledby="faults-title">
+      <header><h2 id="faults-title">Fault injection</h2></header>
+      <div id="switches" class="switches"></div>
+    </section>
+
+    <section class="card" aria-labelledby="jobs-title">
+      <header><h2 id="jobs-title">Load &amp; jobs</h2></header>
+      <div id="ops-actions" class="ops-actions"></div>
+    </section>
+
+    <section class="card stream" aria-labelledby="stream-title">
+      <header>
+        <h2 id="stream-title">Log stream</h2>
+        <span class="spacer"></span>
+        <button class="btn small" id="stream-pause" type="button" aria-pressed="false">Pause</button>
+        <button class="btn small" id="stream-clear" type="button">Clear logs</button>
+      </header>
+      <pre id="stream" class="stream-lines" tabindex="0" aria-label="Log stream"></pre>
+    </section>
+  </main>
+
+  <script type="module" src="/page-controls.js"></script>
+</body>
+</html>

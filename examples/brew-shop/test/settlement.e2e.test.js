@@ -1,7 +1,7 @@
 // The legacy batch system: explicit ids, string timestamps, return codes.
 import { strict as assert } from 'node:assert';
 import { after, before, test } from 'node:test';
-import { SETTLEMENT_MAPPING } from '../web/public/mappings.js';
+import { SETTLEMENT_MAPPING } from '../web/ops/mappings.js';
 import { describeSpans, loadTransform, readLogs } from './tree.js';
 import { startShop, waitFor } from './harness.js';
 
@@ -15,7 +15,7 @@ before(async () => {
 after(() => shop?.stop());
 
 test('a settlement run builds the expected job tree', async () => {
-  const reply = await shop.shop('/settlement/run', { method: 'POST' });
+  const reply = await shop.ops('/settlement/run', { method: 'POST' });
   assert.equal(reply.status, 202);
   const run = reply.body.run;
 
@@ -62,11 +62,11 @@ test('a settlement run builds the expected job tree', async () => {
   assert.ok(spans.every(s => s.end - s.start >= 1_000_000n));
 
   // the collector serves the whole run for the settlement dataset only
-  const served = await (await fetch(shop.web('/api/logs?dataset=settlement&unit=RECON'))).json();
+  const served = await (await fetch(shop.opsWeb('/api/logs?dataset=settlement&unit=RECON'))).json();
   assert.equal(served.length, 14);
   // the console's form: dataset in the path, so the library can append "?filters"
-  assert.equal((await (await fetch(shop.web('/api/logs/settlement?unit=RECON'))).json()).length, 14);
-  assert.deepEqual(await (await fetch(shop.web('/api/logs'))).json(), []);
+  assert.equal((await (await fetch(shop.opsWeb('/api/logs/settlement?unit=RECON'))).json()).length, 14);
+  assert.deepEqual(await (await fetch(shop.opsWeb('/api/logs'))).json(), []);
   const future = new Date(Date.now() + 3_600_000).toISOString();
-  assert.deepEqual(await (await fetch(shop.web(`/api/logs?dataset=settlement&whenFrom=${future}`))).json(), []);
+  assert.deepEqual(await (await fetch(shop.opsWeb(`/api/logs?dataset=settlement&whenFrom=${future}`))).json(), []);
 });

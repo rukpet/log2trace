@@ -1,9 +1,6 @@
-// The shop page: menu, cart, "Place order". Order history, the ops switches and the raw
-// log tail live in their own modules.
+// The shop page: menu, cart, "Place order". The customer's order list is its own module.
 import { api, h, initTheme, money } from '/dom.js';
-import { startHistory } from '/shop-orders.js';
-import { startOps } from '/shop-ops.js';
-import { startTail } from '/shop-tail.js';
+import { rememberOrder, startOrders } from '/shop-orders.js';
 
 const $ = id => document.getElementById(id);
 const cart = new Map(); // item id -> qty
@@ -51,34 +48,33 @@ function showResult(kind, ...children) {
 async function place() {
   const items = [...cart].map(([id, qty]) => ({ id, qty }));
   $('place').disabled = true;
-  showResult('', 'Placing the order…');
+  showResult('', 'Placing your order…');
   try {
     const order = await api('/api/shop/orders', { method: 'POST', body: { items } });
+    rememberOrder(order.orderId);
     if (order.declined) {
-      showResult('bad', `Card declined (${order.err?.code ?? 'error'}). `, traceLink(order, 'See why'));
+      showResult('bad', 'Your card was declined. Please try another card.');
     } else {
-      showResult('good', `Order ${order.orderId} placed, ${money(order.cents)}. `, traceLink(order, 'View trace'));
+      showResult('good', `Thank you! Order ${order.orderId} is on its way.`);
       cart.clear();
     }
   } catch (e) {
-    showResult('bad', e.body?.err?.message ?? 'The shop is not answering.');
+    rememberOrder(e.body?.orderId);
+    showResult('bad', e.status === 400 ? (e.body?.err?.message ?? 'Please check your order.') : 'We could not place your order. Please try again.');
   }
   renderCart();
-  history.refresh();
+  orders.refresh();
 }
-
-const traceLink = (order, text) => h('a', { href: `/console.html#corr=${encodeURIComponent(order.corr)}&op=orders.place`, text });
 
 $('place').addEventListener('click', place);
 
-const history = startHistory({ list: $('history'), empty: $('history-empty') });
-startOps({ switches: $('switches'), actions: $('ops-actions') });
-startTail({ pre: $('tail'), pause: $('tail-pause'), clear: $('tail-clear'), onClear: () => history.refresh() });
+const orders = startOrders({ list: $('history'), empty: $('history-empty'), menu: () => menu });
 
 try {
   menu = await api('/api/shop/menu');
   renderMenu();
+  orders.refresh();
 } catch {
-  $('menu').textContent = 'The menu is not available: is the shop running (node examples/brew-shop/start.js)?';
+  $('menu').textContent = 'The menu is not available right now. Please try again later.';
 }
 renderCart();

@@ -1,4 +1,4 @@
-// Raw log tail: the last lines the services wrote, as they are on disk (newest at the
+// Log stream: the last lines the services wrote, as they are on disk (newest at the
 // bottom), with just enough colour to see the shape: keys, strings, numbers, null.
 import { api, h } from '/dom.js';
 
@@ -21,12 +21,12 @@ export function highlight(line) {
   return out;
 }
 
-export function startTail({ pre, pause, clear, onClear }) {
+export function startStream({ pre, pause, clear, onClear }) {
   let paused = false;
   let lastKey = '';
 
   async function poll() {
-    if (!paused) {
+    if (!paused && !document.hidden) {
       try {
         const lines = await api(`/api/tail?n=${LINES}`);
         const key = `${lines.length}|${lines.at(-1)}`;
@@ -36,7 +36,7 @@ export function startTail({ pre, pause, clear, onClear }) {
           pre.replaceChildren(...lines.map(highlight));
           if (pinned) pre.scrollTop = pre.scrollHeight;
         }
-      } catch { /* the shop is not up: keep what is shown */ }
+      } catch { /* the server is not up: keep what is shown */ }
     }
     setTimeout(poll, POLL_MS);
   }
@@ -47,10 +47,11 @@ export function startTail({ pre, pause, clear, onClear }) {
     pause.textContent = paused ? 'Resume' : 'Pause';
   });
   clear.addEventListener('click', async () => {
-    if (!confirm('Empty all log files and the order list?')) return;
+    if (!confirm('Delete all log files and the order list?')) return;
     await api('/api/logs', { method: 'DELETE' }).catch(() => {});
     lastKey = '';
-    onClear();
+    pre.replaceChildren();
+    onClear?.();
   });
   poll();
 }

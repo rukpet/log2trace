@@ -3,14 +3,12 @@
 .shop > .menu { grid-column: 1; }
 .shop > .side { grid-column: 2; grid-row: 1 / span 2; display: grid; gap: 16px; }
 .shop > .history { grid-column: 1; }
-.shop > .tail { grid-column: 1 / -1; }
 @media (max-width: 880px) {
   .shop { grid-template-columns: 1fr; }
   .shop > .menu, .shop > .side, .shop > .history { grid-column: 1; grid-row: auto; }
 }
 .card > header .spacer { flex: 1; }
 .card > header { flex-wrap: wrap; }
-.hint.first { margin: -4px 0 12px; }
 
 /* menu */
 .menu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
@@ -33,23 +31,8 @@
 .notice.good { color: var(--ok); }
 .notice.bad { color: var(--err); }
 
-/* ops */
-.switches { display: grid; gap: 12px; }
-.ops-actions { display: grid; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
-.action-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.action progress { width: 100%; height: 6px; margin-top: 8px; accent-color: var(--accent); }
-
 /* history */
 .history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .order { padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); display: grid; gap: 3px; }
-.order-main, .order-facts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.order-facts { justify-content: space-between; font-size: 12px; }
+.order-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .order-sub { font-size: 12px; }
-
-/* raw log tail */
-.tail-lines { margin: 0; height: 230px; overflow: auto; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font-size: 11.5px; line-height: 1.5; }
-.log-line { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
-.t-key { color: var(--accent); }
-.t-str { color: var(--ok); }
-.t-num { color: var(--warn); }
-.t-nil { color: var(--muted); }

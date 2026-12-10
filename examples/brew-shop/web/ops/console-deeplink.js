@@ -1,8 +1,8 @@
-// Deep links: console.html#corr=<trace>&op=<span name>[&svc=<service>][&view=<view>][&dataset=<id>]
+// Deep links: #corr=<trace>&op=<span name>[&svc=<service>][&view=<view>]
 // The hash is read on load and on hashchange, and written (history.replaceState, so no extra
 // history entries and no hashchange) when the visitor selects a span or changes the view.
 
-const KEYS = ['dataset', 'corr', 'op', 'svc', 'view'];
+const KEYS = ['corr', 'op', 'svc', 'view'];
 
 export function parseHash(hash = location.hash) {
   const params = new URLSearchParams(hash.replace(/^#/, ''));

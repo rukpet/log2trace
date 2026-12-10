@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Batch jobs · Operations</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/ops.css">
+  <link rel="stylesheet" href="/console.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Brew <span>&amp;</span> Co.<small>Operations</small></a>
+    <nav class="topnav" aria-label="Operations">
+      <a href="/">Orders</a>
+      <a href="/jobs" aria-current="page">Batch jobs</a>
+      <a href="/controls">Controls</a>
+    </nav>
+    <span class="spacer"></span>
+    <button class="btn small" id="theme-toggle" type="button">Dark mode</button>
+  </header>
+
+  <main class="stage">
+    <div class="toolbar"><div class="statusbar" id="statusbar" role="status"></div></div>
+
+    <trace-visualizer id="viz" full-width show-legend insights insights-advisor="/api/insights-advice"
+        trace-id-field="run"
+        span-id-field="job.id"
+        parent-span-id-field="job.up"
+        span-name-field="step"
+        service-name-field="unit"
+        timestamp-field="when"
+        end-time-field="done"
+        status-code-field="rc">
+      <trace-filter field="unit" label="Unit" type="multiselect" source="external" target="log" options-source="auto" width="170" placeholder="All units"></trace-filter>
+      <trace-filter field="hasError" label="Errors only" type="checkbox" source="external"></trace-filter>
+      <trace-filter field="run" label="Run" type="text" source="external" target="log" width="170" placeholder="SETL-…"></trace-filter>
+      <trace-filter field="*" label="Search" type="text" source="local" width="190" debounce="250" placeholder="any field"></trace-filter>
+
+      <trace-view type="waterfall" active></trace-view>
+      <trace-view type="lanes"></trace-view>
+      <trace-view type="flame"></trace-view>
+      <trace-view type="service"></trace-view>
+      <trace-view type="sequence"></trace-view>
+      <trace-view type="stats"></trace-view>
+    </trace-visualizer>
+  </main>
+
+  <script type="module" src="/page-jobs.js"></script>
+</body>
+</html>
