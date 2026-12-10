@@ -142,6 +142,8 @@ test('insights: absent is off, present and empty is every detector, a list names
   assert.equal(read({ insights: '' }).insights, true);
   assert.equal(read({ insights: ' , ' }).insights, true, 'only separators is the same as nothing');
   assert.deepEqual(read({ insights: 'errors,retries' }).insights, ['errors', 'retries']);
+  assert.equal(read({ insights: 'false' }).insights, false, '"false" is off, as for the other boolean attributes');
+  assert.equal(read({ insights: ' false ' }).insights, false);
   assert.deepEqual(read({ insights: ' errors , critical-path  data-quality ' }).insights, ['errors', 'critical-path', 'data-quality']);
 });
 

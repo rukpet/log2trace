@@ -25,6 +25,24 @@ test('the code is loaded when insights is set, and not before', async () => {
   assert.equal((r.panel as FakePanel | null)?.last.current, null);
 });
 
+test('insights false is off: nothing is loaded, and setting it to false turns a running panel off', async () => {
+  const r = rig({ insights: false });
+  load(r);
+  await start(r);
+  assert.equal(r.loads, 0);
+  assert.equal(r.panel, null);
+
+  r.config = { insights: true };
+  await start(r);
+  const panel = r.panel as FakePanel | null;
+  assert.ok(panel !== null);
+  r.config = { insights: false };
+  await start(r);
+  assert.deepEqual(r.gone, [panel]);
+  assert.deepEqual(r.controller.insights, []);
+  assert.equal(r.buttons.at(-1)?.visible, false);
+});
+
 test('without data the button stays hidden, and the findings come with the data', async () => {
   const r = rig({ insights: true });
   await start(r);

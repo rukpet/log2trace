@@ -52,10 +52,11 @@ export interface TraceVisualizerConfig extends Partial<TransformConfig> {
   /**
    * Turn on the insights panel: findings about the loaded trace, and an AI analysis when a model is set.
    * `true` runs every detector; a list names the detectors to run (`errors`, `critical-path`, `retries`,
-   * `data-quality`). Without it the page downloads none of the insights code. As an attribute: present
-   * and empty is `true`, otherwise a list separated by commas or spaces.
+   * `data-quality`); `false` is off, as when it is not set. Without it the page downloads none of the
+   * insights code. As an attribute: present and empty is `true`, `"false"` is `false`, otherwise a list
+   * separated by commas or spaces.
    */
-  insights?: readonly string[] | true;
+  insights?: boolean | readonly string[];
   /**
    * The model the insights panel asks for an AI analysis, only when the user presses the button. `chrome`
    * is the model built into Chrome; any other value is the URL of an endpoint that takes the analysis
@@ -125,11 +126,13 @@ function parseFilter(el: AttributeSource): FilterFieldConfig | null {
 }
 
 /**
- * The `insights` attribute: absent is `undefined` (off), present and empty (or only separators) is
- * `true` (every detector), otherwise the names, split at commas and spaces, with the empty ones dropped.
+ * The `insights` attribute: absent is `undefined` (off), `"false"` is `false` (off, like the other boolean
+ * attributes), present and empty (or only separators) is `true` (every detector), otherwise the names,
+ * split at commas and spaces, with the empty ones dropped.
  */
-export function insightsFrom(value: string | null): readonly string[] | true | undefined {
+export function insightsFrom(value: string | null): readonly string[] | boolean | undefined {
   if (value === null) return undefined;
+  if (value.trim() === 'false') return false;
   const names = value.split(/[\s,]+/).filter((name) => name !== '');
   return names.length === 0 ? true : names;
 }

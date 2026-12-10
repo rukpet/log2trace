@@ -134,20 +134,21 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
 
   /** Start an analysis: wait for the code if it is on its way, then ask the model. */
   private async begin(): Promise<AiAnalysis | null> {
-    if (!this.started || !this.enabled()) return null;
+    if (!this.started || !this.enabled() || !this.onScreen()) return null;
     if (this.session === null) {
       this.requestApi();
       await this.loading;
     }
     const session = this.session as AnalysisSession | null; // the code may have arrived while waiting
-    return session === null || !this.started || !this.enabled() ? null : this.ask(session);
+    return session === null || !this.started || !this.enabled() || !this.onScreen() ? null : this.ask(session);
   }
 
   /** Ask the model about the trace on screen; the session hands back the request that is running, if there is one. */
   private ask(session: AnalysisSession): Promise<AiAnalysis | null> {
     const { index, generation } = this.host.store.state.data;
     const joined = session.running;
-    const answer = session.analyze(index, this.findings, this.advisorSetting(), () => this.host.store.state.data.generation === generation);
+    const current = (): boolean => this.host.store.state.data.generation === generation && this.onScreen();
+    const answer = session.analyze(index, this.findings, this.advisorSetting(), current);
     if (!joined && session.running) this.updatePanel();
     return answer;
   }
@@ -195,7 +196,17 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
   }
 
   private enabled(): boolean {
-    return this.host.config().insights !== undefined;
+    const { insights } = this.host.config();
+    return insights !== undefined && insights !== false;
+  }
+
+  /**
+   * Whether the trace in the store is the one on screen: not while another one is loading, nor after a load failed (the
+   * store keeps the old index then, but the element shows the loading or the error).
+   */
+  private onScreen(): boolean {
+    const { phase } = this.host.store.state.data;
+    return phase !== 'loading' && phase !== 'error';
   }
 
   /** The detectors the `insights` list names, as a text to compare (`*`: all of them). */
@@ -264,6 +275,10 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
   private compute(): void {
     const api = this.api;
     if (api === null || !this.enabled()) return;
+    if (!this.onScreen()) {
+      this.dropFindings();
+      return;
+    }
     const { index, generation } = this.host.store.state.data;
     const detectors = this.readDetectors(this.host.config().insights);
     this.findings = api.detectInsights(index, detectors === undefined ? {} : { detectors });
@@ -281,6 +296,13 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
       if (this.failure !== null) this.requestApi(); // a data change tries the file again
       return;
     }
+    if (!this.onScreen()) {
+      // another trace is on its way, or failed: nothing here is about what the element shows
+      this.session?.clear();
+      this.forgetAiFocus();
+      this.dropFindings();
+      return;
+    }
     const { index, generation } = this.host.store.state.data;
     if (generation !== this.generation) {
       // another trace: what the model said belongs to the one before
@@ -288,6 +310,16 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
       this.abortAndClear();
     }
     if (index !== this.computedFor) this.compute();
+  }
+
+  /** Drop the findings (they are computed again when a trace is on screen), and tell the button, the panel and the page. */
+  private dropFindings(): void {
+    const hadFindings = this.findings.length > 0;
+    this.findings = [];
+    this.computedFor = null;
+    this.focused = null;
+    this.updatePanel();
+    if (hadFindings) this.host.dispatch('insights-changed', { insights: [] });
   }
 
   /** The session kept an answer (it drops the cancelled, replaced and outdated ones): show it and tell the page. */
@@ -333,7 +365,7 @@ export class InsightsController<P extends InsightsPanelLike = InsightsPanelLike>
 
   private updatePanel(): void {
     const { index } = this.host.store.state.data;
-    const visible = this.api !== null && this.enabled() && index.size > 0;
+    const visible = this.api !== null && this.enabled() && this.onScreen() && index.size > 0;
     this.host.buttonChanged(this.findings.length, highestSeverity(this.findings), visible);
     this.panel?.update(this.panelState());
   }

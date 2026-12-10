@@ -223,3 +223,37 @@ test('a card of the model that was chosen is not the current one once its answer
   assert.equal(r.controller.aiAnalysis, null);
   assert.equal(r.controller.current, rule);
 });
+
+for (const phase of ['loading', 'error'] as const) {
+  test(`a new load (${phase}) puts the old trace's findings and answer away; a ready trace brings findings back`, async () => {
+    const r = rig({ insights: true, insightsAdvisor: '/api/insights-advice' });
+    load(r);
+    await start(r);
+    assert.ok(r.controller.insights.length > 0);
+    const pending = r.controller.analyze();
+    assert.equal(r.model.calls.length, 1);
+    r.events.length = 0;
+
+    // a data-url that is still on its way, or failed: the store keeps the old index
+    r.store.setPhase(phase, phase === 'error' ? 'Failed to load: Not Found' : undefined);
+    r.store.flushSync();
+    assert.equal(r.model.calls[0].signal?.aborted, true, 'the question about the old trace is given up');
+    assert.deepEqual(r.controller.insights, []);
+    assert.equal(r.buttons.at(-1)?.visible, false, 'no button beside the loading or the error');
+    assert.deepEqual(ofType(r, 'insights-changed'), [{ insights: [] }]);
+    assert.equal(await r.controller.analyze(), null, 'nothing is asked about a trace that is not on screen');
+    assert.equal(r.model.calls.length, 1);
+
+    // the old model answers anyway
+    r.model.calls[0].resolve(ANSWER);
+    assert.equal(await pending, null);
+    assert.equal(r.controller.aiAnalysis, null);
+    assert.deepEqual(ofType(r, 'trace-analyzed'), []);
+
+    // the same trace back on screen (the store only sets the phase), or another one: the findings are computed again
+    load(r, phase === 'error' ? checkout : r.store.state.data.index);
+    assert.ok(r.controller.insights.length > 0);
+    assert.equal(r.buttons.at(-1)?.visible, true);
+    assert.equal(r.controller.aiPhase, 'idle');
+  });
+}
