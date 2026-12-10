@@ -157,12 +157,9 @@ export function tryParseTimestampNano(value: FieldValue): bigint | undefined {
       if (n >= MICRO_BAND) return n * 1_000n;          // micros
       return n * 1_000_000n;                             // millis
     }
-    // ISO 8601 — if no timezone suffix, treat as UTC to avoid local-time skew
-    const normalized = /^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(value) ? value + 'Z' : value;
-    const ms = Date.parse(normalized);
-    if (!isNaN(ms)) return BigInt(ms) * 1_000_000n;
-
-    // DD/MM/YYYY hh:mm:ss.SSS AM/PM  (e.g. "26/02/2026 05:37:21.148 AM")
+    // DD/MM/YYYY hh:mm:ss.SSS AM/PM  (e.g. "26/02/2026 05:37:21.148 AM"), always day-first
+    // and in UTC. This runs before `Date.parse`, which reads slash dates as MM/DD in local
+    // time, so "10/12/2026" would otherwise become 12 October.
     const dmyMatch = value.match(
       /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))?\s*(AM|PM)?$/i
     );
@@ -176,8 +173,14 @@ export function tryParseTimestampNano(value: FieldValue): bigint | undefined {
       }
       const iso = `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${String(hour).padStart(2, '0')}:${min}:${sec}.${(frac ?? '0').padEnd(3, '0').slice(0, 3)}Z`;
       const parsed = Date.parse(iso);
-      if (!isNaN(parsed)) return BigInt(parsed) * 1_000_000n;
+      // A day-first shape with an impossible month (13/13/2026) is not read month-first instead.
+      return isNaN(parsed) ? undefined : BigInt(parsed) * 1_000_000n;
     }
+
+    // ISO 8601 — if no timezone suffix, treat as UTC to avoid local-time skew
+    const normalized = /^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(value) ? value + 'Z' : value;
+    const ms = Date.parse(normalized);
+    if (!isNaN(ms)) return BigInt(ms) * 1_000_000n;
   }
 
   return undefined;
