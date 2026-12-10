@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>log2trace-ui — Interactive Guide: Insights</title>
+  <meta name="description" content="Add insights to log2trace-ui to list what the rules found in a trace, select the spans of a finding, and ask a language model you choose what the trace means.">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./guide.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div style="display:flex;align-items:center;gap:0.6rem">
+      <button type="button" class="toc-mobile-btn" id="toc-mobile-btn" aria-expanded="false" aria-controls="sidebar-toc">Contents</button>
+      <a class="brand" href="./index.html">
+        <img src="./favicon.svg" alt="">
+        <span>log2trace-ui</span>
+        <span class="brand-tag">Guide</span>
+      </a>
+    </div>
+
+    <nav class="page-nav" aria-label="Guide sections">
+      <a href="./index.html">Getting Started &amp; Data</a>
+      <a href="./automatic-mapping.html">Automatic Mapping</a>
+      <a href="./insights.html" aria-current="page">Insights</a>
+      <a href="./views.html">Views &amp; Theming</a>
+      <a href="./filtering.html">Filtering &amp; Sources</a>
+      <a href="./api.html">Events &amp; API</a>
+      <a href="./playground.html">Setup Playground</a>
+    </nav>
+
+    <div class="topbar-actions">
+      <a class="topbar-link topbar-link--hide-sm" href="./api/index.html">API Docs</a>
+      <a class="topbar-link topbar-link--hide-sm" href="https://github.com/rukpet/log2trace" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </div>
+</header>
+
+<div class="guide-shell">
+  <aside class="sidebar-toc" id="sidebar-toc" aria-label="On this page">
+    <div class="toc-heading">Insights</div>
+    <ul class="toc-list">
+      <li><a href="#insights">Rule Findings and AI Analysis</a></li>
+    </ul>
+  </aside>
+
+  <main class="guide-main">
+    <div class="doc-header">
+      <div class="doc-eyebrow">Analysis</div>
+      <h1>Insights</h1>
+      <p class="doc-lead">
+        A trace can hold hundreds of spans. With <code>insights</code> the element points at the ones worth reading first:
+        what failed, what took the time and what looks wrong in the data. A language model can then explain them, but only one the page names and only when you ask.
+      </p>
+    </div>
+
+    <section class="doc-section" id="insights">
+      <h2>Rule Findings and AI Analysis (<code>insights</code>)</h2>
+      <p class="doc-prose">
+        Add <code>insights</code> and the toolbar gets an <strong>Insights</strong> button. Its panel lists what the rules found in the loaded trace at once, in the browser:
+        failed spans, the critical path, retried calls, and data quality problems such as a root that names a missing parent or a span that ends before it starts. Click a finding to select its spans in the active view.
+      </p>
+      <p class="doc-prose">
+        The <strong>AI analysis</strong> button is separate: it appears when <code>insights-advisor</code> names a model (<code>chrome</code> or a URL),
+        and when you click it, a small masked brief (the findings and a few dozen spans, not the trace) goes to the model the page chose.
+        Nothing is sent before that click. The demo below posts the brief to <code>/api/insights-advice</code>, which only the demo server
+        provides (<code>npm run demo</code>, answering through your local <code>claude</code> or <code>agy</code> command line); on the hosted guide
+        (GitHub Pages) there is no such endpoint, so the AI analysis ends with the error of that request, and the rule findings still work.
+      </p>
+
+      <div class="workbench">
+        <div class="wb-toolbar">
+          <div class="wb-group">
+            <span class="wb-label">Data</span>
+            <div class="segmented" role="group" aria-label="Data to analyse">
+              <button type="button" id="insights-incident" class="is-active" aria-pressed="true" title="19 spans: a retry storm and a circuit breaker">incident-cascade.json</button>
+              <button type="button" id="insights-ai" aria-pressed="false" title="43 spans: a hybrid AI RAG pipeline with a 429 failover">ai-search-trace.json</button>
+              <button type="button" id="insights-pool" aria-pressed="false" title="138 spans: a batch job on an 8-slot worker pool">worker-pool-trace.json</button>
+              <button type="button" id="insights-logs" aria-pressed="false" title="432 legacy log records, turned into spans with auto-mapping">legacy-logs.json</button>
+            </div>
+          </div>
+          <span class="wb-spacer"></span>
+          <span class="wb-readout" id="insights-readout">Loading…</span>
+        </div>
+
+        <div class="wb-stage">
+          <trace-visualizer id="viz-insights" insights insights-advisor="/api/insights-advice" height="560" data-url="./data/incident-cascade.json"></trace-visualizer>
+        </div>
+
+        <div id="insights-event-console"></div>
+
+        <div class="code-panel">
+          <div class="code-bar">
+            <span>HTML — Setup Code</span>
+            <button type="button" class="copy-btn">Copy</button>
+          </div>
+          <pre class="code-pre"><code id="insights-code" data-lang="html">&lt;trace-visualizer data-url="./data/incident-cascade.json" insights insights-advisor="/api/insights-advice"&gt;&lt;/trace-visualizer&gt;
+
+&lt;script type="module"&gt;
+  const viz = document.querySelector('trace-visualizer');
+  viz.addEventListener('insights-changed', (e) =&gt; console.log(e.detail.insights));
+  viz.addEventListener('trace-analyzed', (e) =&gt; console.log(e.detail.analysis));
+  // viz.insights holds the findings; await viz.analyzeTrace() asks the model, as the button does
+&lt;/script&gt;</code></pre>
+        </div>
+      </div>
+
+      <script type="module">
+        import './dist/log2trace.min.js';
+        import { initGuideShell, createEventConsole, setCodeBlock } from './guide.js';
+        initGuideShell();
+        const viz = document.getElementById('viz-insights');
+        createEventConsole(document.getElementById('insights-event-console'), viz);
+        const setupCode = document.getElementById('insights-code');
+        const readout = document.getElementById('insights-readout');
+        const datasets = {
+          'insights-incident': { url: './data/incident-cascade.json', logs: false },
+          'insights-ai': { url: './data/ai-search-trace.json', logs: false },
+          'insights-pool': { url: './data/worker-pool-trace.json', logs: false },
+          'insights-logs': { url: './data/legacy-logs.json', logs: true },
+        };
+        viz.addEventListener('insights-changed', (event) => {
+          const count = event.detail.insights.length;
+          readout.textContent = count === 0 ? 'No findings' : `${count} finding${count === 1 ? '' : 's'}`;
+        });
+        /** The Setup Code snippet for the dataset on screen; logs need `auto-mapping` to become a trace. */
+        const setupSnippet = ({ url, logs }) => [
+          `<trace-visualizer data-url="${url}"${logs ? ' auto-mapping' : ''} insights insights-advisor="/api/insights-advice"></trace-visualizer>`,
+          '',
+          '<script type="module">',
+          "  const viz = document.querySelector('trace-visualizer');",
+          "  viz.addEventListener('insights-changed', (e) => console.log(e.detail.insights));",
+          "  viz.addEventListener('trace-analyzed', (e) => console.log(e.detail.analysis));",
+          '  // viz.insights holds the findings; await viz.analyzeTrace() asks the model, as the button does',
+          '<\/script>',
+        ].join('\n');
+        for (const [id, dataset] of Object.entries(datasets)) {
+          document.getElementById(id).addEventListener('click', () => {
+            for (const other of Object.keys(datasets)) {
+              const button = document.getElementById(other);
+              button.classList.toggle('is-active', other === id);
+              button.setAttribute('aria-pressed', String(other === id));
+            }
+            readout.textContent = 'Loading…';
+            // before the data: logs need the mapping when they arrive, a trace has nothing to map
+            viz.toggleAttribute('auto-mapping', dataset.logs);
+            viz.setAttribute('data-url', dataset.url);
+            setCodeBlock(setupCode, setupSnippet(dataset), 'html');
+          });
+        }
+      </script>
+    </section>
+
+    <nav class="page-pager" aria-label="Guide pagination">
+      <a class="pager-link" href="./automatic-mapping.html">
+        <span class="pager-dir">&larr; Previous</span>
+        <span class="pager-title">Automatic Mapping</span>
+      </a>
+      <a class="pager-link pager-link--next" href="./views.html">
+        <span class="pager-dir">Next &rarr;</span>
+        <span class="pager-title">Views &amp; Theming</span>
+      </a>
+    </nav>
+
+    <footer class="guide-footer">
+      <span>log2trace-ui Interactive Guide &middot; Built <time>__BUILD_DATE__</time></span>
+      <span>
+        <a href="./api/index.html">API Reference</a> &middot;
+        <a href="https://github.com/rukpet/log2trace" target="_blank" rel="noopener">GitHub</a>
+      </span>
+    </footer>
+  </main>
+</div>
+</body>
+</html>

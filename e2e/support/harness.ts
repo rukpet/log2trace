@@ -9,6 +9,7 @@ import {
   SAMPLE_TRACE,
   filterSampleTraceByService,
 } from './fixtures.ts';
+import { createFakeAdvisors } from './fake-advisors.ts';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
@@ -108,64 +109,21 @@ async function ensureBundlesExist(): Promise<void> {
   }
 }
 
-/** Read a request body as text. */
-function readBody(req: http.IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
-  });
-}
-
 async function createHarnessServer(): Promise<{ url: string; close: () => Promise<void> }> {
   await ensureBundlesExist();
-  // the last body posted to the mapping advice route, for a test to look at
-  let lastAdviceRequest = '';
-  let slowAdviceAborted = 0;
+  const fakeAdvisor = createFakeAdvisors(ROOT_DIR);
   const server = http.createServer((req, res) => {
     void (async () => {
       const requestUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
       const { pathname, searchParams } = requestUrl;
 
-      // `mapping-advisor` endpoints: a recorded model answer, one that fails, and what was last sent
-      if (pathname === '/fixtures/mapping-advice' && req.method === 'POST') {
-        lastAdviceRequest = await readBody(req);
+      // `mapping-advisor` and `insights-advisor` endpoints
+      if (await fakeAdvisor(req, res, requestUrl)) return;
+
+      // the incident trace of the demo (19 spans, the one the recorded insights answer is about)
+      if (pathname === '/fixtures/incident.json') {
         res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
-        res.end(await fs.readFile(path.join(ROOT_DIR, 'test', 'fixtures', 'advice', 'fintech-confirm.json')));
-        return;
-      }
-      // an endpoint that is slow to answer (the recorded answer after `delay` ms), and how many of its requests the client gave up on
-      if (pathname === '/fixtures/mapping-advice-slow' && req.method === 'POST') {
-        await readBody(req);
-        const delayMs = Math.min(3000, Math.max(50, Number(searchParams.get('delay') ?? '600')));
-        const timer = setTimeout(() => {
-          void fs.readFile(path.join(ROOT_DIR, 'test', 'fixtures', 'advice', 'fintech-confirm.json')).then((body) => {
-            if (res.destroyed) return;
-            res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
-            res.end(body);
-          });
-        }, delayMs);
-        res.on('close', () => {
-          if (res.writableEnded) return;
-          clearTimeout(timer);
-          slowAdviceAborted++;
-        });
-        return;
-      }
-      if (pathname === '/fixtures/mapping-advice-slow-aborted') {
-        sendJson(res, 200, slowAdviceAborted);
-        return;
-      }
-      if (pathname === '/fixtures/mapping-advice-fail' && req.method === 'POST') {
-        await readBody(req);
-        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('claude exited with an error');
-        return;
-      }
-      if (pathname === '/fixtures/mapping-advice-last') {
-        res.writeHead(200, { 'Content-Type': MIME_TYPES['.json'] });
-        res.end(lastAdviceRequest === '' ? 'null' : lastAdviceRequest);
+        res.end(await fs.readFile(path.join(ROOT_DIR, 'demo', 'site', 'data', 'incident-cascade.json')));
         return;
       }
 

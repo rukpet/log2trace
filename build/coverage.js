@@ -398,6 +398,7 @@ function getSubsystem(rel) {
   if (rel === 'src/log2trace.ts') return 'src (entry)';
   const parts = rel.split('/');
   if (parts[1] === 'core' && parts[2] === 'mapping') return 'src/core/mapping';
+  if (parts[1] === 'core' && parts[2] === 'insights') return 'src/core/insights';
   if (parts[1] === 'core' && parts[2] === 'otel') return 'src/core/otel';
   if (parts[1] === 'views') return `src/views/${parts[2]}`;
   return `src/${parts[1]}`;
