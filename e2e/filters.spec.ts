@@ -151,6 +151,37 @@ test.describe('Interactive filter bar', () => {
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 
+  test('open multiselect list is drawn over the chart, not clipped by the scrolling filter bar', async ({ harness }) => {
+    await harness.openBlank();
+    const viz = await harness.mount({
+      attrs: { height: '520' },
+      children: [
+        { tag: 'trace-filter', attrs: { field: 'serviceName', label: 'Services', type: 'multiselect', source: 'local', 'options-source': 'auto' } },
+      ],
+      traceData: SAMPLE_TRACE,
+    });
+
+    const panel = viz.locator('[data-filter-field="serviceName"] [role="listbox"]');
+    await viz.locator('[data-filter-field="serviceName"] button[aria-haspopup="listbox"]').click();
+    await expect(panel).toHaveAttribute('data-open', 'true');
+
+    // the list is taller than the bar: its last option lies below the bar, over the chart, it is what a
+    // click there reaches, and the bar has not scrolled its labels away
+    const seen = await viz.evaluate((el) => {
+      const root = el.shadowRoot;
+      const barElement = root?.querySelector('[part="filter-bar"]');
+      const option = root?.querySelector('[data-filter-field="serviceName"] [role="listbox"] label:last-of-type');
+      if (root == null || barElement == null || option == null) return null;
+      const box = option.getBoundingClientRect();
+      const target = root.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return { belowBar: box.top > barElement.getBoundingClientRect().bottom, reached: target?.closest('[role="listbox"]') != null, barScroll: barElement.scrollTop };
+    });
+    expect(seen).toEqual({ belowBar: true, reached: true, barScroll: 0 });
+
+    await panel.locator('label').last().click();
+    await expect(viz.locator('[role="status"][aria-live="polite"]')).toHaveText(/of 5 spans match/);
+  });
+
   test('datetime-range filter populates auto-range bounds and narrows spans by start time', async ({ harness }) => {
     await harness.openBlank();
     const viz = await harness.mount({

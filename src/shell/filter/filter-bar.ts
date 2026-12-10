@@ -37,6 +37,10 @@ export class FilterBar {
   private signature = '';
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private openField: string | null = null;
+  /** Opens the multiselect of a field; filled on each rebuild, so an open one can be opened again after it. */
+  private readonly openers = new Map<string, () => void>();
+  /** Stops following the trigger of the open multiselect, while one is open. */
+  private unfollow: (() => void) | null = null;
 
   constructor(handlers: FilterBarHandlers) {
     this.handlers = handlers;
@@ -76,17 +80,68 @@ export class FilterBar {
   /** Close an open multiselect panel. */
   closePanels(): void {
     this.openField = null;
-    for (const panel of this.element.querySelectorAll<HTMLElement>('[data-open="true"]')) panel.dataset.open = 'false';
-    for (const trigger of this.element.querySelectorAll<HTMLElement>('[aria-expanded="true"]')) trigger.setAttribute('aria-expanded', 'false');
+    this.hidePanels();
   }
 
-  /** Stop the pending debounced changes. */
+  /** Stop the pending debounced changes and close an open multiselect panel. */
   dispose(): void {
+    this.clearTimers();
+    this.closePanels();
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private clearTimers(): void {
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
   }
 
-  // ---------------------------------------------------------------------------
+  /** Hide the open panels and stop following their trigger, but remember which field was open. */
+  private hidePanels(): void {
+    this.unfollow?.();
+    this.unfollow = null;
+    for (const panel of this.element.querySelectorAll<HTMLElement>('[data-open="true"]')) {
+      panel.dataset.open = 'false';
+      if (panel.isConnected && panel.matches(':popover-open')) panel.hidePopover();
+    }
+    for (const trigger of this.element.querySelectorAll<HTMLElement>('[aria-expanded="true"]')) trigger.setAttribute('aria-expanded', 'false');
+  }
+
+  /**
+   * Show a multiselect panel under its trigger, or above it when there is more room there, and keep it
+   * there while the page, the bar or the window moves. The panel is in the top layer, so its place is
+   * in the coordinates of the viewport.
+   */
+  private showPanel(trigger: HTMLElement, panel: HTMLElement): void {
+    if (!panel.isConnected) return;
+    panel.showPopover();
+    const place = (): void => {
+      const gap = 2;
+      const edge = 8;
+      const box = trigger.getBoundingClientRect();
+      panel.style.minWidth = `${box.width}px`;
+      panel.style.maxHeight = '';
+      const below = globalThis.innerHeight - box.bottom - gap - edge;
+      const above = box.top - gap - edge;
+      const up = panel.offsetHeight > below && above > below;
+      const room = Math.max(0, up ? above : below);
+      if (panel.offsetHeight > room) panel.style.maxHeight = `${room}px`;
+      const left = Math.min(box.left, globalThis.innerWidth - panel.offsetWidth - edge);
+      panel.style.left = `${Math.max(edge, left)}px`;
+      panel.style.top = `${up ? box.top - gap - panel.offsetHeight : box.bottom + gap}px`;
+    };
+    place();
+    // scroll events do not leave a shadow root, so the bar's own scrolling is followed on the bar
+    const options = { capture: true, passive: true };
+    globalThis.addEventListener('resize', place, options);
+    globalThis.addEventListener('scroll', place, options);
+    this.element.addEventListener('scroll', place, options);
+    this.unfollow = () => {
+      globalThis.removeEventListener('resize', place, options);
+      globalThis.removeEventListener('scroll', place, options);
+      this.element.removeEventListener('scroll', place, options);
+    };
+  }
 
   private rebuild(model: FilterModel, autoFetch: boolean): void {
     const root = this.element.getRootNode() as Document | ShadowRoot;
@@ -96,7 +151,9 @@ export class FilterBar {
       caret: focused instanceof HTMLInputElement ? focused.selectionStart : null,
     };
 
-    this.dispose();
+    this.clearTimers();
+    this.hidePanels();
+    this.openers.clear();
     this.controls = [];
     const configs = model.configs;
     const external = configs.filter((c) => c.source === 'external');
@@ -106,6 +163,7 @@ export class FilterBar {
     if (external.length > 0) rows.push(this.row(external, 'external', !autoFetch));
     if (local.length > 0) rows.push(this.row(local, 'local', false));
     this.element.replaceChildren(...rows);
+    if (this.openField !== null) this.openers.get(this.openField)?.();
 
     if (refocus?.field !== undefined) {
       const selector = `[data-filter-field="${CSS.escape(refocus.field)}"][data-filter-source="${refocus.source ?? ''}"]${refocus.range ? `[data-filter-range="${refocus.range}"]` : ''}`;
@@ -222,11 +280,12 @@ export class FilterBar {
   }
 
   private multiselect(filter: FilterFieldConfig, source: FilterSource): HTMLElement {
-    const trigger = h('button', { class: styles.multiselectTrigger, type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': this.openField === filter.field }, 'All');
+    const trigger = h('button', { class: styles.multiselectTrigger, type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': false }, 'All');
     const boxes = filter.options.map((option) => h('input', { class: styles.multiselectCheckbox, type: 'checkbox', value: option.value }));
+    // the panel stays in the bar's tree, so a click in it is still a click in the bar
     const panel = h(
       'div',
-      { class: styles.multiselectPanel, role: 'listbox', 'data-open': this.openField === filter.field },
+      { class: styles.multiselectPanel, role: 'listbox', popover: 'manual', 'data-open': false },
       filter.options.map((option, i) => h('label', { class: styles.multiselectItem }, boxes[i], option.label)),
     );
     const wrapper = h('div', { class: styles.multiselect, ...this.data(filter, source, 'multiselect') }, trigger, panel);
@@ -238,7 +297,9 @@ export class FilterBar {
       this.openField = filter.field;
       panel.dataset.open = 'true';
       trigger.setAttribute('aria-expanded', 'true');
+      this.showPanel(trigger, panel);
     };
+    this.openers.set(filter.field, () => setOpen(true));
     trigger.addEventListener('click', () => setOpen(panel.dataset.open !== 'true'));
     wrapper.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
