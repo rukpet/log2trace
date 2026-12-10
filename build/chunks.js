@@ -37,6 +37,8 @@ export const CHUNKS = [
   { name: 'view-stats', entry: 'src/views/stats/chunk.ts', styles: 'src/views/stats/styles.ts' },
   // The filter bar (`src/element/trace-visualizer.ts`): loaded at once when the page has filters (`<trace-filter>`, `filterConfigs`), with its CSS. The filter model and the rules stay in the element.
   { name: 'filters', entry: 'src/shell/filter/chunk.ts', styles: 'src/shell/filter/styles.ts' },
+  // The insights panel (`src/element/insights-loader.ts`): loaded at once when the page sets `insights`, with its CSS, the detectors that find the findings and the code that asks a model. The button and the controller stay in the element.
+  { name: 'insights', entry: 'src/shell/insights/chunk.ts', styles: 'src/shell/insights/styles.ts' },
 ];
 
 /**
@@ -52,6 +54,10 @@ export const CARRIED_FOR_CHUNKS = [
   'src/core/peers.ts',
   // self time of spans (lanes, service, stats)
   'src/core/self-time.ts',
+  // asking a language model, and masking what is sent to one: used by the mapping and insights chunks
+  'src/core/model/advisors.ts',
+  'src/core/model/json-text.ts',
+  'src/core/privacy.ts',
 ];
 
 /** The style manifest of the element itself. */

@@ -6,6 +6,7 @@
  * Headless: no DOM, no browser globals.
  */
 
+import type { AdvisorSignal, ModelAdvisor, ModelRequest } from '../model/advisors.ts';
 import type { FieldType, SubsetRelation, TimeFormat } from './profile.ts';
 import type { InferOptions, MappingResult, MappingRole } from './types.ts';
 
@@ -75,27 +76,14 @@ export interface AdvisorProfile {
 }
 
 /** What an {@link Advisor} receives: the instructions, the schema of the answer and the same facts, structured. */
-export interface AdvisorRequest {
-  /** Ready-made plain text: instructions and the data. */
-  readonly prompt: string;
+export interface AdvisorRequest extends ModelRequest {
   /** JSON Schema of the answer: every field role is an `enum` of the real paths. */
   readonly schema: object;
   /** The data in the prompt, structured, for advisors that build their own prompt. */
   readonly profile: AdvisorProfile;
 }
 
-/**
- * The part of an `AbortSignal` that advisors use, declared here so the core compiles without DOM typings.
- * A real `AbortSignal` fits.
- */
-export interface AdvisorSignal {
-  /** Whether the answer is not wanted any more. */
-  readonly aborted: boolean;
-  /** Be called when the answer is not wanted any more. */
-  addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void;
-  /** Stop being called. */
-  removeEventListener(type: 'abort', listener: () => void): void;
-}
+export type { AdvisorSignal };
 
 /**
  * Something that answers an {@link AdvisorRequest}: a JSON object (or text with JSON in it) matching the schema.
@@ -104,7 +92,7 @@ export interface AdvisorSignal {
  * passed). An advisor that can stop its work should; one that ignores the signal still works, its late answer
  * is dropped.
  */
-export type Advisor = (request: AdvisorRequest, signal?: AdvisorSignal) => Promise<unknown>;
+export type Advisor = ModelAdvisor<AdvisorRequest>;
 
 /** What {@link inferWithAdvisor} returns: the mapping, and what was sent to the advisor. */
 export interface AdvisedMapping extends MappingResult {

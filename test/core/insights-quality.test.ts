@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectDataQuality } from '../../src/core/insights/detect-quality.ts';
+import { detectInsights } from '../../src/core/insights/detect.ts';
 import { SpanKind, type Span } from '../../src/core/otel/trace.ts';
 import { buildSpanIndex } from '../../src/core/span-index.ts';
 import { demoLogsIndex } from '../support/demo-data.ts';
@@ -84,17 +85,29 @@ test('data quality: several roots count their orphans', () => {
   assert.equal(found['quality:roots'].primary, 'r1');
 });
 
-test('data quality: repeated span ids are reported when the source count is given', () => {
+test('data quality: repeated span ids are reported from what the index read, and sourceSpanCount overrides it', () => {
   const spans = [span('a', undefined, 0, 10), span('a', undefined, 0, 20)];
   const index = buildSpanIndex(trace(['svc', spans]));
   assert.equal(index.size, 1);
-  assert.deepEqual(detectDataQuality(index), [], 'the index alone cannot tell');
-  const [finding] = detectDataQuality(index, { sourceSpanCount: 2 });
+  assert.equal(index.sourceSize, 2);
+  const [finding] = detectDataQuality(index);
   assert.equal(finding.id, 'quality:duplicates');
   assert.equal(finding.primary, null);
   assert.deepEqual(finding.spans, []);
   assert.deepEqual(finding.facts, [['Spans in the data', '2'], ['Distinct span ids', '1'], ['Repeated', '1']]);
-  assert.deepEqual(detectDataQuality(index, { sourceSpanCount: 1 }), []);
+  assert.deepEqual(detectDataQuality(index, { sourceSpanCount: 2 }), [finding]);
+  assert.deepEqual(detectDataQuality(index, { sourceSpanCount: 1 }), [], 'an explicit count wins');
+  assert.deepEqual(detectDataQuality({ ...index, sourceSize: undefined }), [], 'an index made by hand cannot tell');
+  assert.deepEqual(detectDataQuality({ ...index, sourceSize: undefined }, { sourceSpanCount: 2 }), [finding]);
+});
+
+test('data quality: the whole detector set reports repeated ids with no option, as the element calls it', () => {
+  const index = buildSpanIndex(trace(['svc', [span('a', undefined, 0, 10), span('b', 'a', 1, 5), span('b', 'a', 2, 6)]]));
+  assert.equal(index.size, 2);
+  assert.deepEqual(detectInsights(index).filter((insight) => insight.id === 'quality:duplicates').map((insight) => insight.facts[2]), [['Repeated', '1']]);
+  const clean = buildSpanIndex(trace(['svc', [span('a', undefined, 0, 10), span('b', 'a', 1, 5)]]));
+  assert.equal(clean.sourceSize, 2);
+  assert.deepEqual(detectInsights(clean).filter((insight) => insight.id === 'quality:duplicates'), []);
 });
 
 test('data quality: outside-parent covers both directions, and skips async edges', () => {
