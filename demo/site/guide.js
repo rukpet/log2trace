@@ -8,6 +8,7 @@
 
 export const GUIDE_PAGES = [
   { id: 'getting-started', href: './index.html', label: 'Getting Started & Data' },
+  { id: 'automatic-mapping', href: './automatic-mapping.html', label: 'Automatic Mapping' },
   { id: 'views', href: './views.html', label: 'Views & Theming' },
   { id: 'filtering', href: './filtering.html', label: 'Filtering & Sources' },
   { id: 'api', href: './api.html', label: 'Events & API' },

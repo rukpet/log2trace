@@ -41,7 +41,7 @@ jobs:
         run: |
           BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
           mkdir -p _site/dist
-          for page in index.html views.html filtering.html api.html playground.html; do
+          for page in index.html automatic-mapping.html views.html filtering.html api.html playground.html; do
             sed "s/__BUILD_DATE__/$BUILD_DATE/g" "demo/site/$page" > "_site/$page"
           done
           cp _site/index.html _site/guide.html
