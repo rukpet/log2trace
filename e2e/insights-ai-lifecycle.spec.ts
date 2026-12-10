@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from './support/harness.ts';
 import fs from 'node:fs';
 import { SAMPLE_TRACE } from './support/fixtures.ts';
-import { aiSection, eventsOf, insightsButton, insightsOf, mountIncident, recordEvents } from './support/insights.ts';
+import { aiSection, eventsOf, insightsButton, insightsOf, insightsPanel, mountIncident, recordEvents } from './support/insights.ts';
 
 const SLOW = '/fixtures/insights-advice-slow?delay=2500';
 const RECORDED_ANSWER = fs.readFileSync(new URL('../test/fixtures/insights/incident-answer.json', import.meta.url), 'utf8');
@@ -100,6 +100,25 @@ test.describe('Insights: an analysis belongs to the trace and the element it was
     expect(await page.evaluate(() => (window as unknown as { __removedAnswers: number }).__removedAnswers), 'the removed element reported the late answer').toBe(0);
     expect(await page.evaluate(() => (window as unknown as { __removed: { aiAnalysis: unknown } }).__removed.aiAnalysis), 'the removed element kept the late answer').toBeNull();
     expect(await eventsOf(page, 'trace-analyzed')).toEqual([]);
+  });
+
+  test('a load that fails puts the old trace away: no button or panel beside the error, the question is given up and its answer ignored', async ({ page, harness }) => {
+    harness.allowConsoleErrors(); // the browser logs the 404
+    const viz = await mountIncident(harness, { attrs: { 'insights-advisor': SLOW } });
+    await recordEvents(page, ['trace-analyzed', 'insights-changed']);
+    const before = await abortedRequests(page, harness.baseUrl);
+    await analyze(viz).click();
+    await expect(aiSection(viz)).toHaveAttribute('data-phase', 'running');
+
+    await viz.evaluate((el) => el.setAttribute('data-url', '/fixtures/missing-404.json'));
+    await expect(viz.getByText(/^Error: /)).toBeVisible();
+    await expect(insightsButton(viz)).toBeHidden();
+    await expect(insightsPanel(viz)).toBeHidden();
+    await expect.poll(() => abortedRequests(page, harness.baseUrl)).toBe(before + 1);
+    expect(await viz.evaluate((el) => (el as HTMLElement & { insights: unknown[] }).insights)).toEqual([]);
+    expect(await eventsOf(page, 'insights-changed')).toContainEqual({ count: 0 });
+    expect(await eventsOf(page, 'trace-analyzed')).toEqual([]); // an answer that still came is dropped: see the controller tests
+    expect(await viz.evaluate((el) => (el as HTMLElement & { aiAnalysis: unknown }).aiAnalysis)).toBeNull();
   });
 
   test('new data clears the answer, recomputes the findings and tells the page', async ({ page, harness }) => {
