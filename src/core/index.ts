@@ -6,7 +6,8 @@
  * selectors) and the text a UI shows about a span. Nothing here touches the DOM
  * or any browser global, so it loads in Node, in a Worker and in a test. Working out
  * the mapping of logs to spans from the records themselves is the separate
- * `log2trace-ui/mapping` entry, so it is not in this bundle.
+ * `log2trace-ui/mapping` entry, and finding problems in a loaded trace is the separate
+ * `log2trace-ui/insights` entry, so neither is in this bundle.
  *
  * ```ts
  * import { transformLogs, buildSpanIndex, matchSpans } from 'log2trace-ui/core';

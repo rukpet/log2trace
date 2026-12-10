@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import * as core from '../src/core/index.ts';
+import * as insights from '../src/core/insights/index.ts';
 import * as mapping from '../src/core/mapping/index.ts';
 
 const EXPECTED_EXPORTS = [
@@ -55,12 +56,24 @@ const EXPECTED_MAPPING_EXPORTS = [
   'urlAdvisor',
 ];
 
+/** The names of `log2trace-ui/insights`, which `log2trace-ui/core` must not carry. */
+const EXPECTED_INSIGHTS_EXPORTS = [
+  'INSIGHT_DETECTORS',
+  'computeCriticalPath',
+  'createInsightsSelector',
+  'detectInsights',
+];
+
 test('core exports exactly the documented names', () => {
   assert.deepEqual(Object.keys(core).sort(), EXPECTED_EXPORTS);
 });
 
 test('mapping exports exactly the documented names', () => {
   assert.deepEqual(Object.keys(mapping).sort(), EXPECTED_MAPPING_EXPORTS);
+});
+
+test('insights exports exactly the documented names', () => {
+  assert.deepEqual(Object.keys(insights).sort(), EXPECTED_INSIGHTS_EXPORTS);
 });
 
 test('the core bundle does not contain the mapping code', async () => {
@@ -76,6 +89,19 @@ test('the core bundle does not contain the mapping code', async () => {
   const inputs = Object.keys(result.metafile.inputs);
   assert.ok(inputs.some((path) => /core[\\/]transform\.ts$/.test(path)), 'the core bundle has the transform');
   assert.deepEqual(inputs.filter((path) => /core[\\/]mapping[\\/]/.test(path)), []);
+});
+
+test('the core bundle does not contain the insights code', async () => {
+  const result = await esbuild.build({
+    entryPoints: [fileURLToPath(new URL('../src/core/index.ts', import.meta.url))],
+    bundle: true,
+    write: false,
+    metafile: true,
+    format: 'esm',
+    platform: 'neutral',
+    logLevel: 'silent',
+  });
+  assert.deepEqual(Object.keys(result.metafile.inputs).filter((path) => /core[\\/]insights[\\/]/.test(path)), []);
 });
 
 test('package.json declares zero runtime dependencies', () => {

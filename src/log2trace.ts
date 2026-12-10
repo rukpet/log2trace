@@ -8,9 +8,10 @@
  * span-kind classification rules). After import the component can be
  * used directly from HTML, or driven programmatically via the exports
  * below, which include everything the headless `log2trace-ui/core` entry offers and the types of the
- * `log2trace-ui/mapping` entry. The mapping functions themselves (`inferTransformConfig` and the rest)
- * are only in that entry: the element loads the mapping code when `auto-mapping` needs it, as a separate
- * file, and the package root does not carry it.
+ * `log2trace-ui/mapping` and `log2trace-ui/insights` entries. The mapping functions themselves
+ * (`inferTransformConfig` and the rest) are only in that entry: the element loads the mapping code when
+ * `auto-mapping` needs it, as a separate file, and the package root does not carry it. The same goes for
+ * `detectInsights` and the other insight functions, which are only in `log2trace-ui/insights`.
  *
  * @example Declarative usage
  * ```html
@@ -43,6 +44,8 @@ export * from './core/index.ts';
 // The mapping types and roles only: the functions are the `log2trace-ui/mapping` entry, and the element loads them lazily
 export type * from './core/mapping/index.ts';
 export { MAPPING_ROLES } from './core/mapping/types.ts';
+// The insight types only: `detectInsights` and the rest are the `log2trace-ui/insights` entry, which the element does not use
+export type * from './core/insights/index.ts';
 export { TraceVisualizerElement } from './element/trace-visualizer.ts';
 export type { LogDataInput, SelectSpanOptions } from './element/trace-visualizer.ts';
 export type { TraceVisualizerConfig } from './element/config.ts';

@@ -51,7 +51,7 @@ jobs:
           cp -r demo/site/data _site/data
           cp demo/site/favicon.svg _site/favicon.svg
           # The element and every chunk it loads on demand (log2trace-<name>.js), with their source maps;
-          # core*.js and mapping*.js are not named log2trace*, so they stay out.
+          # core*.js, mapping*.js and insights*.js are not named log2trace*, so they stay out.
           cp dist/log2trace*.js dist/log2trace*.js.map _site/dist/
           cp -r docs _site/api
 
