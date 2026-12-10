@@ -263,4 +263,23 @@ test.describe('Insights: many findings', () => {
     // the keyboard goes on from the first new card
     await expect(cards.nth(20).locator('[data-action="focus"]')).toBeFocused();
   });
+
+  test('an analysis that finishes while the keyboard is on "Show N more" leaves the focus there', async ({ harness }) => {
+    await harness.openBlank();
+    const viz = await harness.mount({ attrs: { height: '620', insights: '' }, traceData: manyFailuresTrace(60) });
+    const more = viz.locator('section[data-section="findings"] [data-action="more"]');
+    await expect(more).toBeVisible();
+    // a model that answers when the test says so
+    await viz.evaluate((el) => {
+      const kept = window as unknown as { __answer: () => void };
+      (el as HTMLElement & { analyzeCallback: unknown }).analyzeCallback = (): Promise<unknown> =>
+        new Promise((resolve) => { kept.__answer = () => resolve({ summary: 'Many calls failed.', findings: [] }); });
+    });
+    await viz.locator('section[data-section="ai"] [data-action="analyze"]').click();
+    await expect(viz.locator('section[data-section="ai"]')).toHaveAttribute('data-phase', 'running');
+    await more.focus();
+    await viz.evaluate(() => (window as unknown as { __answer: () => void }).__answer());
+    await expect(viz.locator('section[data-section="ai"]')).not.toHaveAttribute('data-phase', 'running');
+    await expect(more).toBeFocused();
+  });
 });

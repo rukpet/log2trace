@@ -36,6 +36,21 @@ export interface InsightsPanel {
   dispose(): void;
 }
 
+/** Where the keyboard focus was in the panel before it was drawn again. */
+interface FocusPlace {
+  /** The focused element itself. */
+  readonly active: Element;
+  /** The id of the card it is in, if any. */
+  readonly id: string | null;
+  /** Its `data-action`. */
+  readonly action: string | null;
+  /** Whether it is one of the analysis buttons (Analyze, Cancel, Re-run). */
+  readonly control: boolean;
+  /** The `data-section` of the section it is in, and its position among the controls of its kind there. */
+  readonly section: string | null;
+  readonly nth: number;
+}
+
 /** Rule cards drawn at first; "Show N more" adds {@link MORE_CARDS} at a time. */
 export const FIRST_CARDS = 20;
 const MORE_CARDS = 50;
@@ -164,21 +179,36 @@ export function buildInsightsPanel(events: InsightsPanelEvents): InsightsPanel {
   const titleOf = (card: Element | undefined): Element | null | undefined => card?.querySelector('[data-action="focus"]');
 
   /** Where the focus is, so that it can be put back on the same control after the panel is drawn again. */
-  const focusPlace = (): { id: string | null; action: string | null; control: boolean } | null => {
+  const focusPlace = (): FocusPlace | null => {
     const root = element.getRootNode() as Partial<DocumentOrShadowRoot>;
     const active = root.activeElement;
     if (active === null || active === undefined || !element.contains(active)) return null;
     const card = active.closest('[data-insight-id]');
-    return { id: card?.getAttribute('data-insight-id') ?? null, action: active.getAttribute('data-action'), control: active.closest('[data-controls]') !== null };
+    const action = active.getAttribute('data-action');
+    const section = active.closest('section[data-section]');
+    const nth = section === null || action === null ? -1 : [...section.querySelectorAll(`[data-action="${action}"]`)].indexOf(active);
+    return {
+      active, id: card?.getAttribute('data-insight-id') ?? null, action, control: active.closest('[data-controls]') !== null,
+      section: section?.getAttribute('data-section') ?? null, nth,
+    };
   };
 
-  const restoreFocus = (place: NonNullable<ReturnType<typeof focusPlace>>): void => {
+  const restoreFocus = (place: FocusPlace): void => {
+    // the control is still there (its section was not drawn again): the focus never left it
+    if (place.active.isConnected && element.contains(place.active)) return;
     const cards = [...element.querySelectorAll('[data-insight-id]')];
     const card = cardWithId(cards, place.id);
-    const target = card === undefined
-      ? place.control ? element.querySelector('[data-controls] button') : null
-      : card.querySelector(`[data-action="${place.action ?? 'focus'}"]`) ?? titleOf(card);
+    const target = card !== undefined ? card.querySelector(`[data-action="${place.action ?? 'focus'}"]`) ?? titleOf(card)
+      : place.control ? element.querySelector('[data-controls] button')
+        : sameControl(place);
     if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+  };
+
+  /** The control of the same kind at the same place in its section, e.g. the second link to a span of the summary. */
+  const sameControl = (place: FocusPlace): Element | null => {
+    if (place.section === null || place.action === null) return null;
+    const matches = element.querySelectorAll(`section[data-section="${place.section}"] [data-action="${place.action}"]`);
+    return matches[place.nth] ?? matches[0] ?? null;
   };
 
   return {
