@@ -177,5 +177,15 @@ export interface AnalyzeOptions extends BriefOptions {
 
 /** A piece of a text: plain, or a ref that stands for a span. */
 export type RefSegment =
-  | { readonly text: string }
-  | { readonly text: string; readonly ref: string; readonly spanId: SpanId };
+  | {
+    /** The text as written. */
+    readonly text: string;
+  }
+  | {
+    /** The text as written, e.g. `[s3]`. */
+    readonly text: string;
+    /** The ref the text names, e.g. `s3`. */
+    readonly ref: string;
+    /** The span the ref stands for. */
+    readonly spanId: SpanId;
+  };
