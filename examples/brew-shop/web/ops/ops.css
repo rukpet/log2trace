@@ -1,0 +1,6 @@
+/* Shared by the ops pages: the top bar with its navigation. */
+.brand small { font-weight: 500; color: var(--muted); font-size: 13px; margin-left: 8px; }
+.topnav { display: flex; gap: 4px; margin-left: 8px; }
+.topnav a { padding: 5px 11px; border-radius: 999px; text-decoration: none; color: var(--muted); font-weight: 500; }
+.topnav a:hover { background: var(--surface-2); color: var(--text); }
+.topnav a[aria-current='page'] { background: var(--accent-soft); color: var(--accent); }

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brew &amp; Co.</title>
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/shop.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">Brew <span>&amp;</span> Co.</a>
+    <span class="spacer"></span>
+    <button class="btn small" id="theme-toggle" type="button">Dark mode</button>
+  </header>
+
+  <main class="shop">
+    <section class="card menu" aria-labelledby="menu-title">
+      <header><h2 id="menu-title">Menu</h2></header>
+      <div id="menu" class="menu-grid"></div>
+    </section>
+
+    <aside class="side">
+      <section class="card cart" aria-labelledby="cart-title">
+        <header><h2 id="cart-title">Your order</h2><span class="muted" id="cart-count"></span></header>
+        <ul id="cart-lines" class="cart-lines"></ul>
+        <div class="cart-total"><span>Total</span><strong id="cart-total">$0.00</strong></div>
+        <button class="btn primary wide" id="place" type="button" disabled>Place order</button>
+        <p class="notice" id="place-result" role="status" aria-live="polite"></p>
+      </section>
+    </aside>
+
+    <section class="card history" aria-labelledby="history-title">
+      <header><h2 id="history-title">Your orders</h2></header>
+      <ul id="history" class="history-list"></ul>
+      <p class="hint" id="history-empty">No orders yet.</p>
+    </section>
+  </main>
+
+  <script type="module" src="/shop.js"></script>
+</body>
+</html>
