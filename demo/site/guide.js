@@ -1,6 +1,6 @@
 /**
  * Shared runtime utilities for the log2trace-ui interactive guide pages:
- * - Page shell (theme toggle synced with unpinned <trace-visualizer> elements, TOC scroll-spy, mobile TOC)
+ * - Page shell (unpinned <trace-visualizer> elements pinned to light, TOC scroll-spy, mobile TOC)
  * - Zero-dependency syntax highlighting & copy-to-clipboard code blocks
  * - Fresh, domain-diverse sample datasets under ./data/
  * - Structured live event inspector widget
@@ -13,8 +13,6 @@ export const GUIDE_PAGES = [
   { id: 'api', href: './api.html', label: 'Events & API' },
   { id: 'playground', href: './playground.html', label: 'Setup Playground' },
 ];
-
-const THEME_KEY = 'l2t-guide-theme';
 
 function escapeHtml(str) {
   return String(str)
@@ -150,46 +148,16 @@ export function enhanceCodeBlocks(root = document) {
 }
 
 // ---------------------------------------------------------------------------
-// Page theme synchronization
+// Visualizer theme
 // ---------------------------------------------------------------------------
 
-let currentThemePref = 'auto';
-
-function resolveTheme(pref) {
-  if (pref === 'light' || pref === 'dark') return pref;
-  return globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
-
+// The guide pages are light only. An unpinned <trace-visualizer> would follow
+// the OS color scheme and render dark on a light page, so pin it to light.
 export function syncVisualizerThemes() {
   for (const viz of document.querySelectorAll('trace-visualizer')) {
     if (viz.hasAttribute('data-pin-theme')) continue;
-    if (currentThemePref === 'auto') {
-      if (viz.dataset.guideManagedTheme === '1') {
-        viz.removeAttribute('theme');
-        delete viz.dataset.guideManagedTheme;
-      }
-    } else {
-      viz.setAttribute('theme', currentThemePref);
-      viz.dataset.guideManagedTheme = '1';
-    }
+    viz.setAttribute('theme', 'light');
   }
-}
-
-export function setPageTheme(pref) {
-  currentThemePref = pref === 'light' || pref === 'dark' ? pref : 'auto';
-  try {
-    localStorage.setItem(THEME_KEY, currentThemePref);
-  } catch {}
-  const resolved = resolveTheme(currentThemePref);
-  document.documentElement.dataset.pageTheme = resolved;
-  for (const btn of document.querySelectorAll('[data-theme-btn]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.themeBtn === currentThemePref));
-  }
-  syncVisualizerThemes();
-}
-
-export function getPageThemePreference() {
-  return currentThemePref;
 }
 
 // ---------------------------------------------------------------------------
@@ -197,22 +165,7 @@ export function getPageThemePreference() {
 // ---------------------------------------------------------------------------
 
 export function initGuideShell() {
-  let saved = 'auto';
-  try {
-    saved = localStorage.getItem(THEME_KEY) || 'auto';
-  } catch {}
-  setPageTheme(saved);
-
-  const mq = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
-  if (mq) {
-    mq.addEventListener('change', () => {
-      if (currentThemePref === 'auto') setPageTheme('auto');
-    });
-  }
-
-  for (const btn of document.querySelectorAll('[data-theme-btn]')) {
-    btn.addEventListener('click', () => setPageTheme(btn.dataset.themeBtn));
-  }
+  syncVisualizerThemes();
 
   const pageNav = document.querySelector('.page-nav');
   if (pageNav) {

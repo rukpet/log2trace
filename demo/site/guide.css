@@ -1,6 +1,6 @@
 /* ==========================================================================
    log2trace-ui — Interactive Guide Design System
-   Zero-dependency vanilla CSS with light/dark theme tokens and responsive layout.
+   Zero-dependency vanilla CSS with light theme tokens and responsive layout.
    ========================================================================== */
 
 :root {
@@ -44,40 +44,6 @@
   --g-radius-sm: 6px;
   --g-radius-md: 10px;
   --g-radius-lg: 12px;
-}
-
-[data-page-theme="dark"] {
-  color-scheme: dark;
-  --g-bg: hsl(220 26% 8%);
-  --g-bg-elevated: hsl(220 23% 11%);
-  --g-bg-subtle: hsl(220 21% 14%);
-  --g-bg-muted: hsl(219 19% 18%);
-  --g-bg-header: hsla(220 26% 8% / 0.88);
-  --g-bg-code: hsl(222 32% 6.5%);
-  --g-bg-code-bar: hsl(222 35% 5%);
-
-  --g-border: hsl(218 18% 19%);
-  --g-border-strong: hsl(217 17% 27%);
-  --g-border-subtle: hsl(219 19% 15%);
-
-  --g-text: hsl(210 33% 94%);
-  --g-text-secondary: hsl(214 20% 76%);
-  --g-text-muted: hsl(215 15% 58%);
-
-  --g-accent: hsl(199 89% 56%);
-  --g-accent-hover: hsl(199 92% 64%);
-  --g-accent-soft: hsla(199 89% 56% / 0.13);
-  --g-accent-border: hsla(199 89% 56% / 0.35);
-
-  --g-success: hsl(156 72% 52%);
-  --g-success-soft: hsla(156 72% 48% / 0.14);
-  --g-warn: hsl(38 92% 60%);
-  --g-warn-soft: hsla(38 92% 55% / 0.15);
-  --g-danger: hsl(0 84% 66%);
-  --g-danger-soft: hsla(0 84% 60% / 0.15);
-
-  --g-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --g-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.36);
 }
 
 *, *::before, *::after {
@@ -276,38 +242,6 @@ kbd {
   background: var(--g-bg-subtle);
   color: var(--g-text);
   text-decoration: none;
-}
-
-.theme-Segment {
-  display: inline-flex;
-  background: var(--g-bg-subtle);
-  border: 1px solid var(--g-border);
-  border-radius: var(--g-radius-sm);
-  padding: 2px;
-}
-
-.theme-Segment button {
-  appearance: none;
-  background: transparent;
-  border: 0;
-  color: var(--g-text-muted);
-  font: inherit;
-  font-size: 0.74rem;
-  font-weight: 600;
-  padding: 0.2rem 0.48rem;
-  border-radius: 4px;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.theme-Segment button:hover {
-  color: var(--g-text);
-}
-
-.theme-Segment button[aria-pressed="true"] {
-  background: var(--g-bg-elevated);
-  color: var(--g-text);
-  box-shadow: var(--g-shadow-sm);
 }
 
 .toc-mobile-btn {
@@ -677,10 +611,6 @@ textarea:focus-visible {
   color: #ffffff;
 }
 
-[data-page-theme="dark"] .btn--primary {
-  color: hsl(222 47% 9%);
-}
-
 .btn--primary:hover:not(:disabled) {
   background: var(--g-accent-hover);
   border-color: var(--g-accent-hover);
@@ -844,11 +774,6 @@ textarea:focus-visible {
 .segmented button[aria-pressed="true"] {
   background: var(--g-accent);
   color: #ffffff;
-}
-
-[data-page-theme="dark"] .segmented button.is-active,
-[data-page-theme="dark"] .segmented button[aria-pressed="true"] {
-  color: hsl(222 47% 9%);
 }
 
 /* ── Code Blocks & Built-in Syntax Highlighting ─────────────────────────── */
