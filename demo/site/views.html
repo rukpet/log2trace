@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>log2trace-ui — Interactive Guide: Visual Setups, Views &amp; Theming</title>
+  <title>log2trace-ui — Interactive Guide: Views &amp; Theming</title>
   <meta name="description" content="Compare distinct visual setups (Compact Widget, NOC Dark Incident Room, Spacious Editorial, Full 6-View Suite), explore Waterfall, Flame, Service Map, Sequence, Stats and Lanes options, CSS tokens, and custom views.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -62,7 +62,7 @@
   <main class="guide-main">
     <div class="doc-header">
       <div class="doc-eyebrow">Views &amp; Styling</div>
-      <h1>Visual Setups, Views &amp; Theming</h1>
+      <h1>Views &amp; Theming</h1>
       <p class="doc-lead">
         Adapt <code>&lt;trace-visualizer&gt;</code> to any embedding context — from a dense 280&nbsp;px PR-check widget
         or obsidian incident-command console to a spacious 4-view observability workspace — using declarative
@@ -74,7 +74,7 @@
          SECTION 1 — Distinct Visual Setup Archetypes
          ==================================================================== -->
     <section class="doc-section" id="visual-archetypes">
-      <h2><span class="sec-num">1</span>Visual Setup Archetypes</h2>
+      <h2><span class="sec-num" aria-hidden="true">1</span>Visual Setup Archetypes</h2>
       <p class="doc-prose">
         Switch between four production-ready visual &amp; data-complexity configurations below. Notice how row density,
         theme tokens, span-kind palettes, tab composition, and dataset shape work together — and copy the exact markup for any setup.
@@ -117,7 +117,7 @@
          SECTION 2 — Waterfall Sizing, Layout & Keyboard Navigation
          ==================================================================== -->
     <section class="doc-section" id="waterfall-layout">
-      <h2><span class="sec-num">2</span>Waterfall Geometry, Sizing &amp; Keyboard Navigation</h2>
+      <h2><span class="sec-num" aria-hidden="true">2</span>Waterfall Geometry, Sizing &amp; Keyboard Navigation</h2>
       <p class="doc-prose">
         Tune row density with <code>span-height</code> and <code>span-padding</code>, adjust the label column with
         <code>gutter-width</code>, size the inspector with <code>detail-panel-width</code>, or enable plain-wheel zooming with <code>wheel-zoom</code>.
@@ -207,7 +207,7 @@
          SECTION 3 — Flame Graph & Service Dependency Map
          ==================================================================== -->
     <section class="doc-section" id="flame-service">
-      <h2><span class="sec-num">3</span>Flame Graph &amp; Service Dependency Map</h2>
+      <h2><span class="sec-num" aria-hidden="true">3</span>Flame Graph &amp; Service Dependency Map</h2>
       <p class="doc-prose">
         <strong>Flame Graph</strong> (<code>type="flame"</code>) folds repeated call paths — such as the 5 vector-shard probes and 3 Postgres chunk fetches
         in our AI Hybrid RAG trace — into cumulative hotspot boxes. <strong>Service Map</strong> (<code>type="service"</code>) renders a
@@ -244,11 +244,7 @@
             <span>HTML — Flame Graph &amp; Service Topology Tabs</span>
             <button type="button" class="copy-btn">Copy</button>
           </div>
-          <pre class="code-pre"><code data-lang="html">&lt;trace-visualizer data-url="./data/ai-search-trace.json" show-legend&gt;
-  &lt;trace-view type="flame" active&gt;&lt;/trace-view&gt;
-  &lt;trace-view type="service"&gt;&lt;/trace-view&gt;
-  &lt;trace-view type="waterfall"&gt;&lt;/trace-view&gt;
-&lt;/trace-visualizer&gt;</code></pre>
+          <pre class="code-pre"><code id="fs-code" data-lang="html"></code></pre>
         </div>
       </div>
     </section>
@@ -257,7 +253,7 @@
          SECTION 4 — Sequence Diagram & Per-View Options
          ==================================================================== -->
     <section class="doc-section" id="sequence-view">
-      <h2><span class="sec-num">4</span>Sequence Diagram &amp; Per-View Options</h2>
+      <h2><span class="sec-num" aria-hidden="true">4</span>Sequence Diagram &amp; Per-View Options</h2>
       <p class="doc-prose">
         <code>&lt;trace-view type="sequence"&gt;</code> draws causal participant lifelines, synchronous request/return arrows,
         asynchronous Kafka pub/sub hops, and automatic loop folding. Below, the AI Hybrid RAG trace runs 5 consecutive
@@ -327,7 +323,7 @@
          SECTION 5 — Trace Statistics & Per-View Options
          ==================================================================== -->
     <section class="doc-section" id="stats-view">
-      <h2><span class="sec-num">5</span>Trace Statistics &amp; Per-View Options</h2>
+      <h2><span class="sec-num" aria-hidden="true">5</span>Trace Statistics &amp; Per-View Options</h2>
       <p class="doc-prose">
         <code>&lt;trace-view type="stats"&gt;</code> aggregates spans by <code>service-operation</code>, <code>service</code>,
         <code>operation</code>, <code>kind</code>, or switches to flat <code>none</code> (Spans) mode — ranking N+1 hotspots,
@@ -403,7 +399,7 @@
          SECTION 6 — Service Lanes & Concurrency
          ==================================================================== -->
     <section class="doc-section" id="lanes-view">
-      <h2><span class="sec-num">6</span>Service Lanes &amp; Concurrency</h2>
+      <h2><span class="sec-num" aria-hidden="true">6</span>Service Lanes &amp; Concurrency</h2>
       <p class="doc-prose">
         <code>&lt;trace-view type="lanes"&gt;</code> draws one swimlane per service on a shared time axis, so you can see
         <em>who was busy when</em> and how much ran in parallel. Each lane is split into <strong>levels</strong>: concurrent spans are packed
@@ -516,7 +512,7 @@
          SECTION 7 — Themes, Kind Colors & CSS Custom Properties
          ==================================================================== -->
     <section class="doc-section" id="theming-tokens">
-      <h2><span class="sec-num">7</span>Themes, Span-Kind Colors &amp; CSS Tokens</h2>
+      <h2><span class="sec-num" aria-hidden="true">7</span>Themes, Span-Kind Colors &amp; CSS Tokens</h2>
       <p class="doc-prose">
         By default, <code>&lt;trace-visualizer&gt;</code> follows <code>prefers-color-scheme</code>. Pin it with
         <code>theme="light"</code> or <code>theme="dark"</code>, override span-kind colors via <code>kind-colors</code>,
@@ -551,7 +547,7 @@
           <label class="ctrl-color"><span>Client</span><input type="color" id="th-k-client" value="#fbbf24"></label>
           <label class="ctrl-color"><span>Internal</span><input type="color" id="th-k-internal" value="#60a5fa"></label>
 
-          <button type="button" class="btn btn--sm" id="th-reset" title="Restore the Default Light palette preset and default span-kind colors">Reset</button>
+          <button type="button" class="btn btn--sm" id="th-reset">Reset</button>
         </div>
 
         <div class="wb-stage">
@@ -595,7 +591,7 @@
          SECTION 8 — Registering Custom Views
          ==================================================================== -->
     <section class="doc-section" id="custom-views">
-      <h2><span class="sec-num">8</span>Extending with <code>registerView()</code></h2>
+      <h2><span class="sec-num" aria-hidden="true">8</span>Extending with <code>registerView()</code></h2>
       <p class="doc-prose">
         Register custom views implementing <code>TraceView</code> via <code>registerView({ id, label, capabilities, create })</code>
         and declare them alongside built-in views as <code>&lt;trace-view type="your-id"&gt;</code>. Below is a live
@@ -667,7 +663,7 @@ registerView({
       </a>
       <a class="pager-link pager-link--next" href="./filtering.html">
         <span class="pager-dir">Next &rarr;</span>
-        <span class="pager-title">Filtering &amp; External Sources</span>
+        <span class="pager-title">Filtering &amp; Sources</span>
       </a>
     </nav>
 
@@ -1009,8 +1005,27 @@ registerView({
     const viz = document.getElementById('viz-fs');
     const dsSel = document.getElementById('fs-dataset');
 
+    const codeEl = document.getElementById('fs-code');
+    const TRACE_URLS = { ai: './data/ai-search-trace.json', incident: './data/incident-cascade.json' };
+    const VIEWS = [
+      '  <trace-view type="flame" active></trace-view>',
+      '  <trace-view type="service"></trace-view>',
+      '  <trace-view type="waterfall"></trace-view>',
+    ].join('\n');
+
+    /** The markup for the dataset on screen: a trace file, or the fintech logs with their mapping and kind rules. */
+    function fsSnippet(v) {
+      if (v !== 'fintech') return `<trace-visualizer data-url="${TRACE_URLS[v]}" show-legend>\n${VIEWS}\n</trace-visualizer>`;
+      const rules = FINTECH_LOG_RULES.map((r) => {
+        const [[field, value]] = Object.entries(r.match);
+        return `  <span-kind-rule kind="${r.kind}" match-field="${field}" match-value="${value}"></span-kind-rule>`;
+      }).join('\n');
+      return `<trace-visualizer\n  data-url="./data/fintech-logs.json"\n  trace-id-field="trace.id"\n  span-group-fields="service.name,operation"\n  span-name-field="operation"\n  service-name-field="service.name"\n  timestamp-field="ts"\n  status-code-field="code"\n  parent-span-lookup-fields="caller"\n  show-legend\n>\n${VIEWS}\n${rules}\n</trace-visualizer>`;
+    }
+
     async function loadFsData() {
       const v = dsSel.value;
+      setCodeBlock(codeEl, fsSnippet(v), 'html');
       if (v === 'ai') viz.traceData = await loadAiSearchTrace();
       else if (v === 'fintech') viz.logData = { logs: await loadFintechLogs(), config: FINTECH_LOG_CONFIG };
       else viz.traceData = await loadIncidentCascade();
@@ -1161,6 +1176,9 @@ registerView({
     const resetBtn = document.getElementById('th-reset');
     const codeEl = document.getElementById('th-code');
 
+    /** The preset the demo opens on; Reset returns to it. */
+    const START_PRESET = 'midnight';
+
     const PRESETS = {
       default: { theme: 'light', bg: '#ffffff', surface: '#f6f7f9', accent: '#007bff', server: '#2ecc71', client: '#f39c12', internal: '#4a90e2' },
       ocean: { theme: 'light', bg: '#f4fbfb', surface: '#e6f4f4', accent: '#0d9488', server: '#0d9488', client: '#0284c7', internal: '#475569' },
@@ -1218,7 +1236,7 @@ registerView({
     }
 
     function selectPreset(key) {
-      const p = PRESETS[key] ?? PRESETS.midnight;
+      const p = PRESETS[key] ?? PRESETS[START_PRESET];
       modeSel.value = p.theme;
       cBg.value = p.bg;
       cAccent.value = p.accent;
@@ -1230,10 +1248,13 @@ registerView({
       applyThemeControls();
     }
 
+    const startLabel = presetSel.querySelector(`option[value="${START_PRESET}"]`)?.textContent ?? START_PRESET;
+    resetBtn.title = `Restore the ${startLabel} preset the demo starts with, and its span-kind colors`;
+
     presetSel.addEventListener('change', () => selectPreset(presetSel.value));
     resetBtn.addEventListener('click', () => {
-      presetSel.value = 'default';
-      selectPreset('default');
+      presetSel.value = START_PRESET;
+      selectPreset(START_PRESET);
     });
     modeSel.addEventListener('change', () => {
       if (modeSel.value === '') {
@@ -1264,7 +1285,7 @@ registerView({
       el.addEventListener('input', applyThemeControls);
       el.addEventListener('change', applyThemeControls);
     }
-    selectPreset('midnight');
+    selectPreset(START_PRESET);
   }
 
   // ── Section 8: Custom View Data ───────────────────────────────────────────

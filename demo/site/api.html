@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>log2trace-ui — Interactive Guide: Events, Programmatic API &amp; States</title>
+  <title>log2trace-ui — Interactive Guide: Events &amp; API</title>
   <meta name="description" content="Test programmatic methods (selectSpan, expandAll, collapseAll, setTimeWindow, loadTraceData, loadAndTransform), inspect custom DOM events, and verify empty, loading, and error states.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -57,7 +57,7 @@
   <main class="guide-main">
     <div class="doc-header">
       <div class="doc-eyebrow">Programmatic API</div>
-      <h1>Events, Programmatic API &amp; States</h1>
+      <h1>Events &amp; API</h1>
       <p class="doc-lead">
         Drive <code>&lt;trace-visualizer&gt;</code> imperatively from JavaScript or TypeScript: load remote endpoints,
         select and reveal spans across collapsed subtrees, scope views to a shared <code>{ t0, t1 }</code> time window,
@@ -69,7 +69,7 @@
          SECTION 1 — Interactive API & Event Workbench
          ==================================================================== -->
     <section class="doc-section" id="api-workbench">
-      <h2><span class="sec-num">1</span>Interactive API &amp; Event Workbench</h2>
+      <h2><span class="sec-num" aria-hidden="true">1</span>Interactive API &amp; Event Workbench</h2>
       <p class="doc-prose">
         Use the imperative controls below to invoke public methods on the element, then interact directly with the timeline,
         tabs, or filter bar to compare user-originated events against programmatic calls. Note that <code>selectSpan()</code>
@@ -157,25 +157,7 @@
             </div>
             <button type="button" class="copy-btn">Copy</button>
           </div>
-          <pre class="code-pre" id="api-pre-code"><code data-lang="javascript">const viz = document.querySelector('#viz-api');
-
-// Imperative async loading
-await viz.loadTraceData('./data/ai-search-trace.json');
-await viz.loadAndTransform('./data/fintech-logs.json', FINTECH_LOG_CONFIG);
-
-// Expand ancestors, select a span, and scroll it into view
-viz.selectSpan('rag-llm-fail-s', { reveal: true });
-console.log('Selected IDs:', viz.selection);
-
-// Scope all views (Waterfall, Flame, Service, Sequence) to [t0, t1] ms from trace origin
-viz.setTimeWindow({ t0: 150, t1: 850 });
-viz.setTimeWindow(null); // reset to full trace
-
-// Subscribe to bubbling, composed CustomEvents
-viz.addEventListener('trace-loaded', (e) => console.log(e.detail)); // { spans, roots, traceId }
-viz.addEventListener('span-selected', (e) => console.log(e.detail)); // { span, spanId, spanIds, view }
-viz.addEventListener('filter-changed', (e) => console.log(e.detail)); // { field, source, value, allFilters }
-viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, previous }</code></pre>
+          <pre class="code-pre" id="api-pre-code"><code id="api-code-usage" data-lang="javascript"></code></pre>
           <pre class="code-pre" id="api-pre-span" hidden><code id="api-code-span" data-lang="javascript">// Click any span in the visualizer above to inspect event.detail.span</code></pre>
         </div>
       </div>
@@ -185,7 +167,7 @@ viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, p
          SECTION 2 — Lifecycle, Empty, Loading & Error States
          ==================================================================== -->
     <section class="doc-section" id="lifecycle-states">
-      <h2><span class="sec-num">2</span>Built-in Status, Empty &amp; Error States</h2>
+      <h2><span class="sec-num" aria-hidden="true">2</span>Built-in Status, Empty &amp; Error States</h2>
       <p class="doc-prose">
         <code>&lt;trace-visualizer&gt;</code> renders accessible status overlays inside its Shadow DOM for every lifecycle phase —
         requiring no external wrapper UI when data is empty, awaiting required external filters, loading asynchronously,
@@ -224,7 +206,7 @@ viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, p
          SECTION 3 & 4 — API & Event Reference Tables
          ==================================================================== -->
     <section class="doc-section" id="methods-reference">
-      <h2><span class="sec-num">3</span>Properties &amp; Methods Reference</h2>
+      <h2><span class="sec-num" aria-hidden="true">3</span>Properties &amp; Methods Reference</h2>
       <div class="ref-table-wrap">
         <table class="ref-table">
           <thead>
@@ -297,7 +279,7 @@ viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, p
     </section>
 
     <section class="doc-section" id="events-reference">
-      <h2><span class="sec-num">4</span>Custom DOM Events Reference</h2>
+      <h2><span class="sec-num" aria-hidden="true">4</span>Custom DOM Events Reference</h2>
       <p class="doc-prose">
         All events bubble and are <code>composed: true</code>, so they cross Shadow DOM boundaries cleanly.
       </p>
@@ -327,6 +309,16 @@ viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, p
               <td><code>{ view: string; previous: string }</code></td>
               <td>When switching from one mounted view to another via tabs, the <code>view</code> attribute, or the <code>.view</code> setter.</td>
             </tr>
+            <tr>
+              <td><code>mapping-applied</code></td>
+              <td><code>{ config: TransformConfig | null; choices: Record&lt;MappingRole, MappingChoice&gt;; warnings: string[]; source: 'heuristic' | 'model' }</code></td>
+              <td>With <code>auto-mapping</code>, when the inferred log field mapping is applied or changes to a different config (see <a href="./automatic-mapping.html">Automatic Mapping</a>).</td>
+            </tr>
+            <tr>
+              <td><code>mapping-advised</code></td>
+              <td><code>{ changed: boolean; source: 'heuristic' | 'model' | 'fixed'; config; choices; warnings; error?: string }</code></td>
+              <td>With <code>auto-mapping</code> and <code>mapping-advisor</code>, when the model's answer arrives: also when it kept the mapping (<code>changed: false</code>) or could not be used (<code>error</code>).</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -335,11 +327,11 @@ viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, p
     <nav class="page-pager" aria-label="Guide pagination">
       <a class="pager-link" href="./filtering.html">
         <span class="pager-dir">&larr; Previous</span>
-        <span class="pager-title">Filtering &amp; External Sources</span>
+        <span class="pager-title">Filtering &amp; Sources</span>
       </a>
       <a class="pager-link pager-link--next" href="./playground.html">
         <span class="pager-dir">Next &rarr;</span>
-        <span class="pager-title">Interactive Setup Playground &amp; Scale Lab</span>
+        <span class="pager-title">Setup Playground</span>
       </a>
     </nav>
 
@@ -365,6 +357,49 @@ viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, p
   } from './guide.js';
 
   initGuideShell();
+
+  // ── Programmatic Usage sample (built from FINTECH_LOG_CONFIG, so it matches the Load Data button) ──
+  {
+    /** A value as JavaScript source: strings in single quotes, objects on one line. */
+    const literal = (value) => {
+      if (Array.isArray(value)) return `[${value.map(literal).join(', ')}]`;
+      if (value && typeof value === 'object') {
+        const entries = Object.entries(value).map(([key, v]) => `${/^[A-Za-z_$][\w$]*$/.test(key) ? key : `'${key}'`}: ${literal(v)}`);
+        return `{ ${entries.join(', ')} }`;
+      }
+      return typeof value === 'string' ? `'${value}'` : String(value);
+    };
+    /** A transform config as an object literal, one key per line and one span-kind rule per line. */
+    const configLiteral = (config) => {
+      const lines = Object.entries(config).map(([key, value]) => key === 'spanKindRules'
+        ? `  ${key}: [\n${value.map((rule) => `    ${literal(rule)},`).join('\n')}\n  ],`
+        : `  ${key}: ${literal(value)},`);
+      return `{\n${lines.join('\n')}\n}`;
+    };
+    setCodeBlock(document.getElementById('api-code-usage'), [
+      "const viz = document.querySelector('#viz-api');",
+      '',
+      '// Subscribe first: the events bubble and are composed CustomEvents',
+      "viz.addEventListener('trace-loaded', (e) => console.log(e.detail)); // { spans, roots, traceId }",
+      "viz.addEventListener('span-selected', (e) => console.log(e.detail)); // { span, spanId, spanIds, view }",
+      "viz.addEventListener('filter-changed', (e) => console.log(e.detail)); // { field, source, value, allFilters }",
+      "viz.addEventListener('view-changed', (e) => console.log(e.detail)); // { view, previous }",
+      '',
+      '// Imperative async loading of an OTel trace',
+      "await viz.loadTraceData('./data/ai-search-trace.json');",
+      '',
+      '// Expand ancestors, select a span, and scroll it into view',
+      "viz.selectSpan('rag-llm-fail-s', { reveal: true });",
+      "console.log('Selected IDs:', viz.selection);",
+      '',
+      '// Scope all views (Waterfall, Flame, Service, Sequence) to [t0, t1] ms from trace origin',
+      'viz.setTimeWindow({ t0: 150, t1: 850 });',
+      'viz.setTimeWindow(null); // reset to full trace',
+      '',
+      '// Or fetch raw JSON logs and transform them into a trace in one call',
+      `await viz.loadAndTransform('./data/fintech-logs.json', ${configLiteral(FINTECH_LOG_CONFIG)});`,
+    ].join('\n'), 'javascript');
+  }
 
   // ── Section 1: API & Event Workbench ──────────────────────────────────────
   {
