@@ -27,6 +27,7 @@
     <nav class="page-nav" aria-label="Guide sections">
       <a href="./index.html" aria-current="page">Getting Started &amp; Data</a>
       <a href="./automatic-mapping.html">Automatic Mapping</a>
+      <a href="./insights.html">Insights</a>
       <a href="./views.html">Views &amp; Theming</a>
       <a href="./filtering.html">Filtering &amp; Sources</a>
       <a href="./api.html">Events &amp; API</a>
@@ -50,7 +51,6 @@
     <div class="toc-heading">Log Transformation</div>
     <ul class="toc-list">
       <li><a href="#log-transform">2. Raw Logs to Traces</a></li>
-      <li><a href="#insights">Insights</a></li>
       <li><a href="#transform-fields">Transform Field Reference</a></li>
       <li><a href="#span-kind-rules">3. Span-Kind Classification</a></li>
     </ul>
@@ -225,96 +225,6 @@ import { transformLogs, buildSpanIndex } from 'log2trace-ui/core';</code></pre>
           <pre class="code-pre" id="log-pre-sample" hidden><code id="log-code-sample" data-lang="javascript"></code></pre>
         </div>
       </div>
-
-      <h3 id="insights">Insights (<code>insights</code>)</h3>
-      <p class="doc-prose">
-        Add <code>insights</code> and the toolbar gets an <strong>Insights</strong> button. Its panel lists what the rules found in the loaded trace at once, in the browser:
-        failed spans, the critical path, retried calls, and data quality problems such as a root that names a missing parent or a span that ends before it starts. Click a finding to select its spans in the active view.
-        The <strong>AI analysis</strong> button is separate: it appears when <code>insights-advisor</code> names a model (<code>chrome</code> or a URL),
-        and when you click it, a small masked brief (the findings and a few dozen spans, not the trace) goes to the model the page chose.
-        Nothing is sent before that click. The demo below posts the brief to <code>/api/insights-advice</code>, which only the demo server
-        provides (<code>npm run demo</code>, answering through your local <code>claude</code> or <code>agy</code> command line); on the hosted guide
-        (GitHub Pages) there is no such endpoint, so the AI analysis ends with the error of that request, and the rule findings still work.
-      </p>
-
-      <div class="workbench">
-        <div class="wb-toolbar">
-          <div class="wb-group">
-            <span class="wb-label">Data</span>
-            <div class="segmented" role="group" aria-label="Data to analyse">
-              <button type="button" id="insights-incident" class="is-active" aria-pressed="true" title="19 spans: a retry storm and a circuit breaker">incident-cascade.json</button>
-              <button type="button" id="insights-ai" aria-pressed="false" title="43 spans: a hybrid AI RAG pipeline with a 429 failover">ai-search-trace.json</button>
-              <button type="button" id="insights-pool" aria-pressed="false" title="138 spans: a batch job on an 8-slot worker pool">worker-pool-trace.json</button>
-              <button type="button" id="insights-logs" aria-pressed="false" title="432 legacy log records, turned into spans with auto-mapping">legacy-logs.json</button>
-            </div>
-          </div>
-          <span class="wb-spacer"></span>
-          <span class="wb-readout" id="insights-readout">Loading…</span>
-        </div>
-
-        <div class="wb-stage">
-          <trace-visualizer id="viz-insights" insights insights-advisor="/api/insights-advice" height="560" data-url="./data/incident-cascade.json"></trace-visualizer>
-        </div>
-
-        <div class="code-panel">
-          <div class="code-bar">
-            <div class="code-tabs" role="tablist">
-              <button type="button" class="is-active" role="tab" aria-selected="true">Setup Code</button>
-            </div>
-            <button type="button" class="copy-btn">Copy</button>
-          </div>
-          <pre class="code-pre"><code id="insights-code" data-lang="html">&lt;trace-visualizer data-url="./data/incident-cascade.json" insights insights-advisor="/api/insights-advice"&gt;&lt;/trace-visualizer&gt;
-
-&lt;script type="module"&gt;
-  const viz = document.querySelector('trace-visualizer');
-  viz.addEventListener('insights-changed', (e) =&gt; console.log(e.detail.insights));
-  viz.addEventListener('trace-analyzed', (e) =&gt; console.log(e.detail.analysis));
-  // viz.insights holds the findings; await viz.analyzeTrace() asks the model, as the button does
-&lt;/script&gt;</code></pre>
-        </div>
-      </div>
-
-      <script type="module">
-        import { setCodeBlock } from './guide.js';
-        const viz = document.getElementById('viz-insights');
-        const setupCode = document.getElementById('insights-code');
-        const readout = document.getElementById('insights-readout');
-        const datasets = {
-          'insights-incident': { url: './data/incident-cascade.json', logs: false },
-          'insights-ai': { url: './data/ai-search-trace.json', logs: false },
-          'insights-pool': { url: './data/worker-pool-trace.json', logs: false },
-          'insights-logs': { url: './data/legacy-logs.json', logs: true },
-        };
-        viz.addEventListener('insights-changed', (event) => {
-          const count = event.detail.insights.length;
-          readout.textContent = count === 0 ? 'No findings' : `${count} finding${count === 1 ? '' : 's'}`;
-        });
-        /** The Setup Code snippet for the dataset on screen; logs need `auto-mapping` to become a trace. */
-        const setupSnippet = ({ url, logs }) => [
-          `<trace-visualizer data-url="${url}"${logs ? ' auto-mapping' : ''} insights insights-advisor="/api/insights-advice"></trace-visualizer>`,
-          '',
-          '<script type="module">',
-          "  const viz = document.querySelector('trace-visualizer');",
-          "  viz.addEventListener('insights-changed', (e) => console.log(e.detail.insights));",
-          "  viz.addEventListener('trace-analyzed', (e) => console.log(e.detail.analysis));",
-          '  // viz.insights holds the findings; await viz.analyzeTrace() asks the model, as the button does',
-          '<\/script>',
-        ].join('\n');
-        for (const [id, dataset] of Object.entries(datasets)) {
-          document.getElementById(id).addEventListener('click', () => {
-            for (const other of Object.keys(datasets)) {
-              const button = document.getElementById(other);
-              button.classList.toggle('is-active', other === id);
-              button.setAttribute('aria-pressed', String(other === id));
-            }
-            readout.textContent = 'Loading…';
-            // before the data: logs need the mapping when they arrive, a trace has nothing to map
-            viz.toggleAttribute('auto-mapping', dataset.logs);
-            viz.setAttribute('data-url', dataset.url);
-            setCodeBlock(setupCode, setupSnippet(dataset), 'html');
-          });
-        }
-      </script>
 
       <h3 id="transform-fields">Transform Field Mapping Reference</h3>
       <div class="ref-table-wrap">
