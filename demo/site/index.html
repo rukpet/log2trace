@@ -538,7 +538,7 @@ console.log({ spans: index.size, roots: index.roots.length, services: index.tabl
         codeLabel.textContent = `HTML — Declarative OTel Trace (${URL_MAP[ds]})`;
         setCodeBlock(
           codeEl,
-          `<trace-visualizer data-url="${URL_MAP[ds]}"${legendAttr}>${viewsMarkup}</trace-visualizer>\n\n<script type="module" src="https://unpkg.com/log2trace-ui/dist/log2trace.min.js"><\/script>`,
+          `<trace-visualizer data-url="${URL_MAP[ds]}"${legendAttr}>${viewsMarkup}</trace-visualizer>\n\n<script type="module" src="./dist/log2trace.min.js"><\/script>`,
           'html',
         );
       } else {
