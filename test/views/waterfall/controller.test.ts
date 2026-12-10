@@ -212,6 +212,17 @@ test('a shared time window from another view moves the camera; the view\'s own e
   assert.deepEqual([h.view.state.camera.t0, h.view.state.camera.t1], [0, 1000]);
 });
 
+test('clearing the shared time window from outside shows the whole trace again', () => {
+  const h = harness();
+  h.store.setWindow({ t0: 200, t1: 400 }, { origin: 'api' });
+  h.flush();
+  assert.deepEqual([h.view.state.camera.t0, h.view.state.camera.t1], [200, 400]);
+
+  h.store.setWindow(null, { origin: 'api' });
+  assert.ok(h.flush().dirty & WaterfallDirty.Camera);
+  assert.deepEqual([h.view.state.camera.t0, h.view.state.camera.t1], [0, 1000]);
+});
+
 test('selecting from outside expands the ancestors and reveals the span', () => {
   const h = harness();
   h.store.toggleCollapse('a');
