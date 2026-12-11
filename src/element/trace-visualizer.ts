@@ -179,9 +179,9 @@ export class TraceVisualizerElement extends HTMLElement {
   /** The row of the panels and the stage: the insights panel goes in it before the stage, when its code has arrived. */
   private readonly body: HTMLElement;
   private readonly insightsController: InsightsController<InsightsPanel>;
-  /** The insights panel while it exists, and whether the page wants it showing (the button toggles it; it starts open). */
+  /** The insights panel while it exists, and whether the page wants it showing (the button toggles it; it starts closed). */
   private insightsPanel: InsightsPanel | null = null;
-  private insightsOpen = true;
+  private insightsOpen = false;
   private insightsButtonShown = false;
   private analyzeCallbackValue: AnalyzeCallback | null = null;
   /** The line shown with the bar's notice while the insights code could not be loaded. */
@@ -305,7 +305,7 @@ export class TraceVisualizerElement extends HTMLElement {
         },
         panelGone: () => {
           this.insightsPanel = null;
-          this.insightsOpen = true; // the next time the feature turns on, the panel starts open
+          this.insightsOpen = false; // the next time the feature turns on, the panel starts closed
         },
         buttonChanged: (count, severity, visible) => {
           this.insightsButton.set(count, severity);
