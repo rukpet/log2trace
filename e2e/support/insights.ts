@@ -77,14 +77,21 @@ export interface MountedInsights {
   readonly viz: Locator;
 }
 
+/** Open the Insights panel with its button (it starts closed) and wait until it shows. */
+export async function openInsights(viz: Locator): Promise<void> {
+  await insightsButton(viz).click();
+  await insightsPanel(viz).waitFor({ state: 'visible' });
+}
+
 /**
  * Open a blank page and mount the incident trace with `insights`. Extra attributes (e.g. `insights-advisor`) go on top.
+ * The panel is opened with the button, unless `closed` is set.
  *
- * @returns The element, once the Insights button shows.
+ * @returns The element, once the Insights button shows (and the panel, when it is opened).
  */
 export async function mountIncident(
   harness: Harness,
-  options: { readonly attrs?: Record<string, string>; readonly children?: readonly CarrierSpec[]; readonly bundle?: 'dev' | 'min' } = {},
+  options: { readonly attrs?: Record<string, string>; readonly children?: readonly CarrierSpec[]; readonly bundle?: 'dev' | 'min'; readonly closed?: boolean } = {},
 ): Promise<Locator> {
   await harness.openBlank({ bundle: options.bundle ?? 'dev' });
   return mountIncidentHere(harness, options);
@@ -93,7 +100,7 @@ export async function mountIncident(
 /** As {@link mountIncident}, on the page that is open. */
 export async function mountIncidentHere(
   harness: Harness,
-  options: { readonly attrs?: Record<string, string>; readonly children?: readonly CarrierSpec[]; readonly id?: string } = {},
+  options: { readonly attrs?: Record<string, string>; readonly children?: readonly CarrierSpec[]; readonly id?: string; readonly closed?: boolean } = {},
 ): Promise<Locator> {
   const viz = await harness.mount({
     ...(options.id === undefined ? {} : { id: options.id }),
@@ -101,7 +108,8 @@ export async function mountIncidentHere(
     ...(options.children === undefined ? {} : { children: options.children }),
     traceData: INCIDENT_TRACE,
   });
-  await viz.locator('button[data-insights-button]').waitFor({ state: 'visible' });
+  await insightsButton(viz).waitFor({ state: 'visible' });
+  if (options.closed !== true) await openInsights(viz);
   return viz;
 }
 

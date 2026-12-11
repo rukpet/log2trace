@@ -43,7 +43,8 @@ for (const bundle of ['dev', 'min'] as const) {
 
       await viz.evaluate((el) => el.setAttribute('insights', ''));
       await expect(insightsButton(viz)).toBeVisible();
-      await expect(insightsPanel(viz)).toBeVisible();
+      await expect(insightsPanel(viz)).toHaveCount(1);
+      await expect(insightsPanel(viz)).toBeHidden(); // closed until the button opens it
       expect(requested).toHaveLength(1);
       expect(await viz.evaluate((el) => (el as HTMLElement & { insights: unknown[] }).insights.length)).toBeGreaterThan(0);
 
@@ -101,7 +102,7 @@ for (const bundle of ['dev', 'min'] as const) {
       await viz.evaluate((el) => el.setAttribute('insights', 'errors,retries'));
       await expect(insightsButton(viz)).toBeVisible();
       await expect(notice(viz)).toHaveCount(0);
-      await expect(insightsPanel(viz)).toBeVisible();
+      await expect(insightsPanel(viz)).toHaveCount(1);
       await expect(waterfallRows(viz)).toHaveCount(5);
     });
 
@@ -141,7 +142,7 @@ for (const bundle of ['dev', 'min'] as const) {
 
       release();
       await expect(insightsButton(viz)).toBeVisible();
-      await expect(insightsPanel(viz)).toBeVisible();
+      await expect(insightsPanel(viz)).toHaveCount(1);
     });
   });
 }

@@ -14,6 +14,7 @@ import {
   insightsPanel,
   manyFailuresTrace,
   mountIncident,
+  openInsights,
   recordEvents,
   selectionOf,
   sixViewCarriers,
@@ -48,12 +49,10 @@ test.describe('Insights: rule findings without a model', () => {
     await expect(ai.locator('button')).toHaveCount(0);
   });
 
-  test('the button toggles the panel; the findings stay', async ({ harness }) => {
-    const viz = await mountIncident(harness);
+  test('the panel starts closed, the button toggles it; the findings stay', async ({ harness }) => {
+    const viz = await mountIncident(harness, { closed: true });
     const button = insightsButton(viz);
-    await expect(insightsPanel(viz)).toBeVisible();
-
-    await button.click();
+    await expect(insightsPanel(viz)).toHaveCount(1);
     await expect(insightsPanel(viz)).toBeHidden();
     await expect(button).toHaveAttribute('aria-expanded', 'false');
     await expect(button).toHaveText('Insights · 3');
@@ -62,6 +61,11 @@ test.describe('Insights: rule findings without a model', () => {
     await expect(insightsPanel(viz)).toBeVisible();
     await expect(button).toHaveAttribute('aria-expanded', 'true');
     await expect(cardTitle(viz, 'error:inc-00')).toBeFocused(); // opening it by the button puts the keyboard in it
+
+    await button.click();
+    await expect(insightsPanel(viz)).toBeHidden();
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await expect(button).toHaveText('Insights · 3');
   });
 
   test('a clean trace says so', async ({ harness }) => {
@@ -215,10 +219,9 @@ test.describe('Insights: what a choice does besides selecting', () => {
   });
 
   test('the keyboard reaches a card with Tab, Enter chooses it, and Escape in the panel puts the focus back in the view', async ({ page, harness }) => {
-    const viz = await mountIncident(harness);
+    const viz = await mountIncident(harness, { closed: true });
     await recordEvents(page, ['insight-selected']);
 
-    await insightsButton(viz).click(); // closes
     await insightsButton(viz).click(); // opens, and the focus goes to the first card
     await expect(cardTitle(viz, 'error:inc-00')).toBeFocused();
 
@@ -248,6 +251,7 @@ test.describe('Insights: many findings', () => {
     const cards = viz.locator('section[data-section="findings"] li[data-insight-id]');
     const more = viz.locator('section[data-section="findings"] [data-action="more"]');
     await expect(insightsButton(viz)).toBeVisible();
+    await openInsights(viz);
 
     const total = await viz.evaluate((el) => (el as HTMLElement & { insights: unknown[] }).insights.length);
     expect(total).toBeGreaterThan(20);
@@ -268,6 +272,7 @@ test.describe('Insights: many findings', () => {
     await harness.openBlank();
     const viz = await harness.mount({ attrs: { height: '620', insights: '' }, traceData: manyFailuresTrace(60) });
     const more = viz.locator('section[data-section="findings"] [data-action="more"]');
+    await openInsights(viz);
     await expect(more).toBeVisible();
     // a model that answers when the test says so
     await viz.evaluate((el) => {
