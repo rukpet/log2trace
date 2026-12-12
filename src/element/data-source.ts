@@ -41,7 +41,12 @@ export function urlWithParams(url: string, params: Record<string, string | strin
     else search.set(key, value);
   }
   const query = search.toString();
-  return query === '' ? url : `${url}?${query}`;
+  if (query === '') return url;
+  const hashIndex = url.indexOf('#');
+  const base = hashIndex === -1 ? url : url.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? '' : url.slice(hashIndex);
+  const separator = !base.includes('?') ? '?' : (base.endsWith('?') || base.endsWith('&') ? '' : '&');
+  return `${base}${separator}${query}${hash}`;
 }
 
 /** Options of {@link fetchFiltered}. */
