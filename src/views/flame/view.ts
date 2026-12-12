@@ -209,10 +209,10 @@ export class FlameView implements TraceView {
     if (m === null) return [];
     return [
       // the toolbar draws the well-known ids as symbols: + focuses the selected box, − goes up one box
-      { id: 'zoom-in', label: 'Focus on the selected box', run: () => this.focusSelected(), enabled: () => this.selectedBox() >= 0 && this.selectedBox() !== m.focus },
+      { id: 'zoom-in', label: 'Focus on the selected box', keys: ['f', 'F'], run: () => this.focusSelected(), enabled: () => this.selectedBox() >= 0 && this.selectedBox() !== m.focus },
       { id: 'zoom-out', label: 'Focus on the parent box', run: () => this.focusBox(m.tree.parent[m.focus]), enabled: () => m.focus >= 0 },
       {
-        id: 'zoom-reset', label: 'Show the whole trace', run: () => this.focusBox(-1), enabled: () => m.focus >= 0,
+        id: 'zoom-reset', label: 'Show the whole trace', keys: ['Escape'], run: () => this.focusBox(-1), enabled: () => m.focus >= 0,
         readout: () => m.focus < 0 ? 'Whole trace' : boxName(m.tree, m.focus),
       },
     ];

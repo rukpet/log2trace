@@ -8,6 +8,7 @@
 import type { ViewCommand } from '../kit/commands.ts';
 import { h } from '../kit/dom.ts';
 import * as styles from './shell.css.ts';
+import { commandAriaKeyshortcuts, commandTitle, shortLabel } from './toolbar-model.ts';
 
 /** A toolbar and what it needs to be kept current. */
 export interface Toolbar {
@@ -27,7 +28,17 @@ export function createToolbar(commands: readonly ViewCommand[], leading: readonl
   const nodes: HTMLElement[] = [...leading];
 
   for (const command of commands) {
-    const button = h('button', { class: styles.button, type: 'button', title: command.label, 'aria-label': command.label }, shortLabel(command));
+    const button = h(
+      'button',
+      {
+        class: styles.button,
+        type: 'button',
+        title: commandTitle(command),
+        'aria-label': command.label,
+        'aria-keyshortcuts': commandAriaKeyshortcuts(command.keys),
+      },
+      shortLabel(command),
+    );
     button.addEventListener('click', () => command.run());
     nodes.push(button);
     if (command.enabled !== undefined) {
@@ -52,16 +63,4 @@ export function createToolbar(commands: readonly ViewCommand[], leading: readonl
   };
   refresh();
   return { element, refresh };
-}
-
-/** The text of a button: the symbol for the well-known commands, else the label. */
-function shortLabel(command: ViewCommand): string {
-  switch (command.id) {
-    case 'zoom-in': return '+';
-    case 'zoom-out': return '−';
-    case 'zoom-reset': return 'Reset';
-    case 'pan-left': return '←';
-    case 'pan-right': return '→';
-    default: return command.label;
-  }
 }
