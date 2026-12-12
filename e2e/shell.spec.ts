@@ -355,4 +355,65 @@ test.describe('Shell chrome, events & accessibility', () => {
     await page.keyboard.press('a');
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
   });
+
+  test('toolbar buttons surface shortcut hints in title and aria-keyshortcuts across views', async ({ harness }) => {
+    await harness.openBlank();
+    const viz = await harness.mount({
+      attrs: { height: '480' },
+      children: [
+        { tag: 'trace-view', attrs: { type: 'waterfall', active: '' } },
+        { tag: 'trace-view', attrs: { type: 'flame' } },
+        { tag: 'trace-view', attrs: { type: 'service' } },
+        { tag: 'trace-view', attrs: { type: 'sequence' } },
+      ],
+      traceData: SAMPLE_TRACE,
+    });
+
+    const tabs = viz.locator('[part="tabs"] [role="tab"]');
+    const toolbar = viz.locator('[role="toolbar"][aria-label="Trace view controls"]');
+
+    // Waterfall
+    const wfZoomIn = toolbar.getByRole('button', { name: 'Zoom in' });
+    await expect(wfZoomIn).toHaveAttribute('title', 'Zoom in (+)');
+    await expect(wfZoomIn).toHaveAttribute('aria-label', 'Zoom in');
+    await expect(wfZoomIn).toHaveAttribute('aria-keyshortcuts', 'Plus');
+
+    const wfReset = toolbar.getByRole('button', { name: 'Reset zoom' });
+    await expect(wfReset).toHaveAttribute('title', 'Reset zoom (0, Home)');
+    await expect(wfReset).toHaveAttribute('aria-keyshortcuts', '0 Home');
+
+    const wfPanLeft = toolbar.getByRole('button', { name: 'Pan left' });
+    await expect(wfPanLeft).toHaveAttribute('title', 'Pan left (←)');
+    await expect(wfPanLeft).toHaveAttribute('aria-keyshortcuts', 'ArrowLeft');
+
+    // Flame (lazy chunk)
+    await tabs.nth(1).click();
+    const flameFocus = toolbar.getByRole('button', { name: 'Focus on the selected box' });
+    await expect(flameFocus).toHaveAttribute('title', 'Focus on the selected box (F)');
+    await expect(flameFocus).toHaveAttribute('aria-keyshortcuts', 'f');
+
+    const flameReset = toolbar.getByRole('button', { name: 'Show the whole trace' });
+    await expect(flameReset).toHaveAttribute('title', 'Show the whole trace (Esc)');
+    await expect(flameReset).toHaveAttribute('aria-keyshortcuts', 'Escape');
+
+    const flameParent = toolbar.getByRole('button', { name: 'Focus on the parent box' });
+    await expect(flameParent).toHaveAttribute('title', 'Focus on the parent box');
+    expect(await flameParent.getAttribute('aria-keyshortcuts')).toBeNull();
+
+    // Service (lazy chunk)
+    await tabs.nth(2).click();
+    const svcFit = toolbar.getByRole('button', { name: 'Fit graph to view' });
+    await expect(svcFit).toHaveAttribute('title', 'Fit graph to view (0)');
+    await expect(svcFit).toHaveAttribute('aria-keyshortcuts', '0');
+
+    // Sequence (lazy chunk)
+    await tabs.nth(3).click();
+    const seqInternal = toolbar.getByRole('button', { name: 'Internal spans' });
+    await expect(seqInternal).toHaveAttribute('title', 'Internal spans (I)');
+    await expect(seqInternal).toHaveAttribute('aria-keyshortcuts', 'i');
+
+    const seqReturns = toolbar.getByRole('button', { name: 'Returns' });
+    await expect(seqReturns).toHaveAttribute('title', 'Returns');
+    expect(await seqReturns.getAttribute('aria-keyshortcuts')).toBeNull();
+  });
 });

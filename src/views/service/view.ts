@@ -275,16 +275,19 @@ export class ServiceView implements TraceView {
       {
         id: 'zoom-in',
         label: 'Zoom in',
+        keys: ['+', '='],
         run: () => this.zoomStep(1.3),
       },
       {
         id: 'zoom-out',
         label: 'Zoom out',
+        keys: ['-', '_'],
         run: () => this.zoomStep(1 / 1.3),
       },
       {
         id: 'zoom-reset',
         label: 'Fit graph to view',
+        keys: ['0'],
         run: () => this.fitAll(),
         readout: () => formatZoom2D(m.camera.scale),
       },
