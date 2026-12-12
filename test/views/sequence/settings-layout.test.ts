@@ -91,16 +91,17 @@ test('readSequenceSettings reads and clamps rowHeight to [18, 48]', () => {
   assert.equal(readSequenceSettings(makeOptions({ rowHeight: Number.NaN })).rowHeight, 28);
 });
 
-test('readSequenceSettings reads wheelZoom from attribute or config', () => {
+test('readSequenceSettings reads wheel-zoom from host or <trace-view> attributes', () => {
   assert.equal(readSequenceSettings(makeOptions({}, { 'wheel-zoom': '' })).wheelZoom, true);
-  assert.equal(readSequenceSettings(makeOptions({ wheelZoom: true })).wheelZoom, true);
-  assert.equal(readSequenceSettings(makeOptions({ wheelZoom: false })).wheelZoom, false);
+  assert.equal(readSequenceSettings(makeOptions({}, {}, { 'wheel-zoom': '' })).wheelZoom, true);
+  assert.equal(readSequenceSettings(makeOptions({}, { 'wheel-zoom': '' }, { 'wheel-zoom': 'false' })).wheelZoom, false);
+  assert.equal(readSequenceSettings(makeOptions({ wheelZoom: true })).wheelZoom, false);
 });
 
 test('readSequenceSettings prefers short <trace-view> attributes over element attributes and config', () => {
   const settings = readSequenceSettings(
     makeOptions(
-      { sequenceInternal: 'hide', sequenceReturns: 'none', sequenceFold: 2, rowHeight: 22, wheelZoom: true },
+      { sequenceInternal: 'hide', sequenceReturns: 'none', sequenceFold: 2, rowHeight: 22 },
       { 'sequence-internal': 'hide', 'sequence-returns': 'none', 'sequence-fold': '2', 'row-height': '24', 'wheel-zoom': '' },
       { internal: 'show', returns: 'errors', fold: '5', 'row-height': '36', 'wheel-zoom': 'false' },
     ),
