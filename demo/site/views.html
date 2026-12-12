@@ -248,6 +248,41 @@
           <pre class="code-pre"><code id="fs-code" data-lang="html"></code></pre>
         </div>
       </div>
+
+      <h3>Flame Graph Keyboard &amp; Pointer Controls</h3>
+      <div class="ref-table-wrap">
+        <table class="ref-table">
+          <thead>
+            <tr><th>Input</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><kbd>&uarr;</kbd> / <kbd>&darr;</kbd></td><td>Select the parent (caller) or child frame</td></tr>
+            <tr><td><kbd>&larr;</kbd> / <kbd>&rarr;</kbd></td><td>Select the previous or next sibling frame</td></tr>
+            <tr><td><kbd>F</kbd></td><td>Focus (zoom) the selected call path to full width</td></tr>
+            <tr><td><kbd>Escape</kbd></td><td>Reset focus to the whole trace, or clear selection when unzoomed</td></tr>
+            <tr><td>Click</td><td>Select a frame (click empty background to clear selection)</td></tr>
+            <tr><td>Double-click</td><td>Focus (zoom) the clicked call path to full width</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Service Map Keyboard &amp; Pointer Controls</h3>
+      <div class="ref-table-wrap">
+        <table class="ref-table">
+          <thead>
+            <tr><th>Input</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><kbd>&uarr;</kbd> / <kbd>&darr;</kbd> / <kbd>&larr;</kbd> / <kbd>&rarr;</kbd></td><td>Move selection spatially to the nearest neighbor service node</td></tr>
+            <tr><td><kbd>Enter</kbd> / <kbd>Space</kbd></td><td>Center and zoom the camera on the selected node</td></tr>
+            <tr><td><kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd></td><td>Zoom in, zoom out, or fit the entire graph to the viewport</td></tr>
+            <tr><td><kbd>Escape</kbd></td><td>Clear selection, or fit the entire graph when nothing is selected</td></tr>
+            <tr><td>Click</td><td>Select a service node or dependency edge (click empty canvas to clear)</td></tr>
+            <tr><td>Double-click</td><td>Focus camera on a service node, or fit the entire graph on empty canvas</td></tr>
+            <tr><td>Wheel / Pinch / Drag</td><td>Wheel or pinch zooms at cursor; drag pans the 2D canvas</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <!-- ====================================================================
@@ -317,6 +352,29 @@
           </div>
           <pre class="code-pre"><code id="seq-code" data-lang="html"></code></pre>
         </div>
+      </div>
+
+      <h3>Sequence Keyboard &amp; Pointer Controls</h3>
+      <div class="ref-table-wrap">
+        <table class="ref-table">
+          <thead>
+            <tr><th>Input</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><kbd>&uarr;</kbd> / <kbd>&darr;</kbd></td><td>Select the previous or next step row</td></tr>
+            <tr><td><kbd>&larr;</kbd> / <kbd>&rarr;</kbd></td><td>Jump to the enclosing or parent activation start (<kbd>&larr;</kbd>); step into a child step or expand a folded loop / collapsed subtree (<kbd>&rarr;</kbd>)</td></tr>
+            <tr><td><kbd>R</kbd></td><td>Jump between a paired synchronous request call and its return arrow</td></tr>
+            <tr><td><kbd>E</kbd> / <kbd>Shift</kbd> + <kbd>E</kbd></td><td>Jump to the next or previous error step</td></tr>
+            <tr><td><kbd>Enter</kbd></td><td>Expand or collapse a folded <code>loop &times;N</code> block or span subtree</td></tr>
+            <tr><td><kbd>I</kbd></td><td>Cycle internal span visibility (<code>auto</code> &rarr; <code>show</code> &rarr; <code>hide</code>)</td></tr>
+            <tr><td><kbd>F</kbd></td><td>Toggle column width fitting (fit to viewport vs. fixed spacing)</td></tr>
+            <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td>Increase or decrease row height density</td></tr>
+            <tr><td><kbd>Home</kbd> / <kbd>End</kbd> / <kbd>PageUp</kbd> / <kbd>PageDown</kbd></td><td>Jump to the first/last step or move by one viewport page</td></tr>
+            <tr><td><kbd>Escape</kbd></td><td>Clear selection</td></tr>
+            <tr><td>Click / Double-click</td><td>Click a step, activation, participant header, or event tick to select (empty area clears); double-click a folded loop or parent activation/step to expand or collapse</td></tr>
+            <tr><td>Wheel / <kbd>Ctrl</kbd>+Wheel / Drag</td><td>Wheel scrolls; <kbd>Ctrl</kbd>/<kbd>&#8984;</kbd>+Wheel (or pinch, or plain wheel with <code>wheel-zoom</code>) adjusts row density; drag pans</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
@@ -393,6 +451,26 @@
           </div>
           <pre class="code-pre"><code id="stats-code" data-lang="html"></code></pre>
         </div>
+      </div>
+
+      <h3>Stats Keyboard &amp; Pointer Controls</h3>
+      <div class="ref-table-wrap">
+        <table class="ref-table">
+          <thead>
+            <tr><th>Input</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><kbd>&uarr;</kbd> / <kbd>&darr;</kbd></td><td>Select the previous or next row</td></tr>
+            <tr><td><kbd>&rarr;</kbd> / <kbd>&larr;</kbd></td><td>Expand a group or step into its first member span (<kbd>&rarr;</kbd>); collapse an expanded group or jump to its parent group (<kbd>&larr;</kbd>)</td></tr>
+            <tr><td><kbd>Home</kbd> / <kbd>End</kbd> / <kbd>PageUp</kbd> / <kbd>PageDown</kbd></td><td>Jump to the first/last row or move by one viewport page</td></tr>
+            <tr><td><kbd>G</kbd></td><td>Cycle the grouping dimension (<code>service-operation</code> &rarr; <code>service</code> &rarr; <code>operation</code> &rarr; <code>kind</code> &rarr; <code>none</code>)</td></tr>
+            <tr><td><kbd>M</kbd></td><td>Toggle <code>matches-only</code> mode when local filters are active</td></tr>
+            <tr><td><kbd>E</kbd></td><td>Expand or collapse all groups</td></tr>
+            <tr><td><kbd>0</kbd></td><td>Reset grouping, sort order, <code>matches-only</code>, and expanded state to defaults</td></tr>
+            <tr><td><kbd>Escape</kbd></td><td>Clear selection</td></tr>
+            <tr><td>Click / Double-click</td><td>Click a column header to sort (click again to reverse); click a row to select; click a group chevron or double-click a group row to expand or collapse</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
