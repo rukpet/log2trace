@@ -29,6 +29,12 @@ test('fetchJson returns the document and fails with the status text', async () =
 test('filter parameters are appended; arrays repeat the key', () => {
   assert.equal(urlWithParams('/api', {}), '/api');
   assert.equal(urlWithParams('/api', { q: 'a b', tag: ['x', 'y'] }), '/api?q=a+b&tag=x&tag=y');
+  assert.equal(urlWithParams('/api?env=prod', { q: '1' }), '/api?env=prod&q=1');
+  assert.equal(urlWithParams('/api?', { q: '1' }), '/api?q=1');
+  assert.equal(urlWithParams('/api?env=prod&', { q: '1' }), '/api?env=prod&q=1');
+  assert.equal(urlWithParams('/api#top', { q: '1' }), '/api?q=1#top');
+  assert.equal(urlWithParams('/api?env=prod#top', { q: '1' }), '/api?env=prod&q=1#top');
+  assert.equal(urlWithParams('https://example.com/api?env=prod#top', { q: '1' }), 'https://example.com/api?env=prod&q=1#top');
 });
 
 test('fetchFiltered prefers the callback, else asks the URL, else does nothing', async () => {
