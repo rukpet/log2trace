@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isTransformReady, kindColorOverrides, mergeConfig, readConfig, readViews, type AttributeSource } from '../../src/element/config.ts';
+import { isTransformReady, mergeConfig, readConfig, readKindColors, readViews, type AttributeSource } from '../../src/element/config.ts';
 
 class FakeSource implements AttributeSource {
   readonly children: Array<FakeSource & { tagName: string }> = [];
@@ -99,19 +99,48 @@ test('the programmatic config wins field by field', () => {
   assert.deepEqual(mergeConfig({}, { spanGroupFields: 'one' as unknown as string[] }).spanGroupFields, ['one']);
 });
 
-test('kind-colors and the old color-scheme both set kind colours', () => {
-  assert.deepEqual(readConfig(new FakeSource('x', { 'kind-colors': '{"2":"red"}' })).kindColors, { 2: 'red' });
-  assert.deepEqual(readConfig(new FakeSource('x', { 'color-scheme': '{"3":"blue"}' })).kindColors, { 3: 'blue' });
-  assert.equal(readConfig(new FakeSource('x', { 'kind-colors': '{bad' })).kindColors, undefined);
+test('<span-kind-rule color> sets kind colours: numbers and names, with or without a match; the rest is skipped', () => {
+  const host = new FakeSource('x')
+    .child('span-kind-rule', { kind: 'Server', 'match-field': 'layer', 'match-value': 'api', color: 'red' })
+    .child('SPAN-KIND-RULE', { kind: 'client', color: ' blue ' })
+    .child('span-kind-rule', { kind: '4', color: 'green' })
+    .child('span-kind-rule', { kind: '9', color: 'x' })
+    .child('span-kind-rule', { kind: 'nope', color: 'y' })
+    .child('span-kind-rule', { kind: 'Internal', color: '' })
+    .child('span-kind-rule', { color: 'pink' })
+    .child('trace-filter', { kind: 'Consumer', color: 'black' });
+  assert.deepEqual(readKindColors(host), {
+    overrides: [['kindServer', 'red'], ['kindClient', 'blue'], ['kindProducer', 'green']],
+    duplicates: [],
+  });
+  assert.deepEqual(readKindColors(new FakeSource('x')), { overrides: [], duplicates: [] });
 });
 
-test('kind colour overrides take numbers and names and skip the rest', () => {
-  assert.deepEqual(kindColorOverrides({ '2': 'red', client: 'blue', Producer: 'green', '9': 'x', nope: 'y' }), [
-    ['kindServer', 'red'],
-    ['kindClient', 'blue'],
-    ['kindProducer', 'green'],
-  ]);
-  assert.deepEqual(kindColorOverrides(undefined), []);
+test('a colour-only <span-kind-rule> is not a classification rule; a coloured one with a match is both', () => {
+  const host = new FakeSource('x')
+    .child('span-kind-rule', { kind: 'Server', 'match-field': 'layer', 'match-value': 'api', color: 'red' })
+    .child('span-kind-rule', { kind: 'Internal', color: 'blue' });
+  assert.deepEqual(readConfig(host).spanKindRules, [{ match: { layer: 'api' }, kind: 'Server' }]);
+  const colorOnly = new FakeSource('x').child('span-kind-rule', { kind: 'Internal', color: 'blue' });
+  assert.equal(readConfig(colorOnly).spanKindRules, undefined);
+});
+
+test('the first colour of a kind wins, by number or name in any case, and the later ones are duplicates', () => {
+  const host = new FakeSource('x')
+    .child('span-kind-rule', { kind: 'Server', color: 'red' })
+    .child('span-kind-rule', { kind: 'server', color: 'blue' })
+    .child('span-kind-rule', { kind: '2', color: 'green' })
+    .child('span-kind-rule', { kind: 'Client', color: 'gold' });
+  assert.deepEqual(readKindColors(host), {
+    overrides: [['kindServer', 'red'], ['kindClient', 'gold']],
+    duplicates: ['server', '2'],
+  });
+});
+
+test('the removed kind-colors and color-scheme attributes set nothing', () => {
+  const host = new FakeSource('x', { 'kind-colors': '{"2":"red"}', 'color-scheme': '{"3":"blue"}' });
+  assert.deepEqual(readKindColors(host).overrides, []);
+  assert.equal('kindColors' in readConfig(host), false);
 });
 
 test('auto-mapping is a boolean attribute: present is on, "false" is off, absent leaves it unset', () => {

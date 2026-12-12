@@ -2,7 +2,7 @@
  * Configuration carriers: `<trace-filter>`, `<span-kind-rule>`, and `<trace-view>`.
  *
  * All three render nothing and have no Shadow DOM. They are children of `<trace-visualizer>` that
- * carry one filter field, one span-kind rule, or one view declaration with its per-view options
+ * carry one filter field, one span-kind rule (and/or the colour of its kind), or one view declaration with its per-view options
  * in their attributes; the host reads them with `readConfig` / `readViews` and is told through
  * `_rerender()` or `_viewsChanged()` whenever one of them is added, changed or removed.
  */
@@ -90,10 +90,13 @@ class TraceFilterElement extends ConfigCarrier {
   }
 }
 
-/** `<span-kind-rule kind="..." match-field="..." match-value="...">`: one span-kind classification rule. */
+/**
+ * `<span-kind-rule kind="..." match-field="..." match-value="..." color="...">`: one span-kind
+ * classification rule, and with `color` the colour of its kind. Without a match it only colours the kind.
+ */
 class SpanKindRuleElement extends ConfigCarrier {
   static get observedAttributes(): string[] {
-    return ['kind', 'match-field', 'match-value', 'match'];
+    return ['kind', 'match-field', 'match-value', 'match', 'color'];
   }
 }
 

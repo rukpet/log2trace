@@ -516,7 +516,7 @@
       <h2><span class="sec-num" aria-hidden="true">7</span>Themes, Span-Kind Colors &amp; CSS Tokens</h2>
       <p class="doc-prose">
         By default, <code>&lt;trace-visualizer&gt;</code> follows <code>prefers-color-scheme</code>. Pin it with
-        <code>theme="light"</code> or <code>theme="dark"</code>, override span-kind colors via <code>kind-colors</code>,
+        <code>theme="light"</code> or <code>theme="dark"</code>, override span-kind colors with the <code>color</code> attribute of <code>&lt;span-kind-rule&gt;</code> children,
         or customize any surface, grid, border, accent, or font using CSS custom properties (<code>--l2t-color-*</code> and <code>--l2t-font-*</code>).
       </p>
 
@@ -561,7 +561,7 @@
 
         <div class="code-panel">
           <div class="code-bar">
-            <span>CSS + HTML — Custom Tokens &amp; kind-colors</span>
+            <span>CSS + HTML — Custom Tokens &amp; Span-Kind Colors</span>
             <button type="button" class="copy-btn">Copy</button>
           </div>
           <pre class="code-pre"><code id="th-code" data-lang="html"></code></pre>
@@ -581,7 +581,7 @@
             <tr><td><code>--l2t-color-text</code> / <code>--l2t-color-textMuted</code></td><td><code>#333333</code> / <code>#666666</code></td><td><code>#e4e6eb</code> / <code>#9aa0ac</code></td><td>Primary labels and secondary timestamps/metadata</td></tr>
             <tr><td><code>--l2t-color-accent</code></td><td><code>#007bff</code></td><td><code>#4da3ff</code></td><td>Active tab indicator, focus ring, and primary interactive controls</td></tr>
             <tr><td><code>--l2t-color-error</code></td><td><code>#c62828</code></td><td><code>#ff6b6b</code></td><td>Failed span markers, error badges, and error status messages</td></tr>
-            <tr><td><code>--l2t-color-kindServer</code> … <code>kindConsumer</code></td><td colspan="2">Set automatically or via <code>kind-colors</code></td><td><code>kindUnspecified</code>, <code>kindInternal</code>, <code>kindServer</code>, <code>kindClient</code>, <code>kindProducer</code>, <code>kindConsumer</code></td></tr>
+            <tr><td><code>--l2t-color-kindServer</code> … <code>kindConsumer</code></td><td colspan="2">Set automatically or via <code>&lt;span-kind-rule color&gt;</code></td><td><code>kindUnspecified</code>, <code>kindInternal</code>, <code>kindServer</code>, <code>kindClient</code>, <code>kindProducer</code>, <code>kindConsumer</code></td></tr>
             <tr><td><code>--l2t-font-sans</code> / <code>--l2t-font-mono</code></td><td colspan="2">System UI / Monospace</td><td>UI chrome font stack and numeric/code font stack</td></tr>
           </tbody>
         </table>
@@ -691,6 +691,8 @@ registerView({
     FINTECH_LOG_CONFIG,
     FINTECH_LOG_RULES,
     syncVisualizerThemes,
+    setKindColors,
+    kindRuleLines,
   } from './guide.js';
 
   registerView({
@@ -816,7 +818,7 @@ registerView({
     function clearInlineTheme() {
       viz.removeAttribute('data-pin-theme');
       viz.removeAttribute('theme');
-      viz.removeAttribute('kind-colors');
+      setKindColors(viz, null);
       viz.style.removeProperty('--l2t-color-background');
       viz.style.removeProperty('--l2t-color-surface');
       viz.style.removeProperty('--l2t-color-accent');
@@ -893,7 +895,7 @@ registerView({
         viz.setAttribute('gutter-width', '250');
         viz.setAttribute('show-legend', '');
         viz.setAttribute('wheel-zoom', '');
-        viz.setAttribute('kind-colors', JSON.stringify(kc));
+        setKindColors(viz, kc);
         viz.style.setProperty('--l2t-color-background', '#0b0f17');
         viz.style.setProperty('--l2t-color-surface', '#131a26');
         viz.style.setProperty('--l2t-color-accent', '#38bdf8');
@@ -910,7 +912,7 @@ registerView({
         codeLabel.textContent = 'HTML — NOC Dark Incident Room Setup';
         setCodeBlock(
           codeEl,
-          `<trace-visualizer\n  data-url="./data/incident-cascade.json"\n  theme="dark"\n  height="580"\n  show-legend\n  wheel-zoom\n  kind-colors='${JSON.stringify(kc)}'\n  style="--l2t-color-background:#0b0f17; --l2t-color-surface:#131a26; --l2t-color-accent:#38bdf8"\n>\n  <trace-view type="waterfall" active></trace-view>\n  <trace-view type="service"></trace-view>\n  <trace-view type="sequence" returns="errors"></trace-view>\n  <trace-view type="lanes"></trace-view>\n</trace-visualizer>`,
+          `<trace-visualizer\n  data-url="./data/incident-cascade.json"\n  theme="dark"\n  height="580"\n  show-legend\n  wheel-zoom\n  style="--l2t-color-background:#0b0f17; --l2t-color-surface:#131a26; --l2t-color-accent:#38bdf8"\n>\n  <trace-view type="waterfall" active></trace-view>\n  <trace-view type="service"></trace-view>\n  <trace-view type="sequence" returns="errors"></trace-view>\n  <trace-view type="lanes"></trace-view>\n${kindRuleLines([], kc).join('\n')}\n</trace-visualizer>`,
           'html',
         );
       } else if (key === 'editorial') {
@@ -923,7 +925,7 @@ registerView({
         viz.setAttribute('gutter-width', '265');
         viz.setAttribute('show-legend', '');
         viz.removeAttribute('wheel-zoom');
-        viz.setAttribute('kind-colors', JSON.stringify(kc));
+        setKindColors(viz, kc);
         viz.style.setProperty('--l2t-color-background', '#fcfaf5');
         viz.style.setProperty('--l2t-color-surface', '#f3efe6');
         viz.style.setProperty('--l2t-color-accent', '#b45309');
@@ -937,13 +939,10 @@ registerView({
         viz.logData = { logs: await loadFintechLogs(), config: FINTECH_LOG_CONFIG };
         metaEl.textContent = '21 spans · 36px spacious rows · warm paper palette · fintech logs';
         codeLabel.textContent = 'HTML — Spacious Editorial / Postmortem Report Setup';
-        const ruleLines = FINTECH_LOG_RULES.map((r) => {
-          const [[field, value]] = Object.entries(r.match);
-          return `  <span-kind-rule kind="${r.kind}" match-field="${field}" match-value="${value}"></span-kind-rule>`;
-        }).join('\n');
+        const ruleLines = kindRuleLines(FINTECH_LOG_RULES, kc).join('\n');
         setCodeBlock(
           codeEl,
-          `<trace-visualizer\n  data-url="./data/fintech-logs.json"\n  trace-id-field="trace.id"\n  span-group-fields="service.name,operation"\n  span-name-field="operation"\n  service-name-field="service.name"\n  timestamp-field="ts"\n  status-code-field="code"\n  parent-span-lookup-fields="caller"\n  theme="light"\n  height="640"\n  span-height="36"\n  span-padding="7"\n  gutter-width="265"\n  show-legend\n  kind-colors='${JSON.stringify(kc)}'\n  style="--l2t-color-background:#fcfaf5; --l2t-color-surface:#f3efe6; --l2t-color-accent:#b45309"\n>\n  <trace-view type="waterfall" active></trace-view>\n  <trace-view type="flame"></trace-view>\n  <trace-view type="service"></trace-view>\n${ruleLines}\n</trace-visualizer>`,
+          `<trace-visualizer\n  data-url="./data/fintech-logs.json"\n  trace-id-field="trace.id"\n  span-group-fields="service.name,operation"\n  span-name-field="operation"\n  service-name-field="service.name"\n  timestamp-field="ts"\n  status-code-field="code"\n  parent-span-lookup-fields="caller"\n  theme="light"\n  height="640"\n  span-height="36"\n  span-padding="7"\n  gutter-width="265"\n  show-legend\n  style="--l2t-color-background:#fcfaf5; --l2t-color-surface:#f3efe6; --l2t-color-accent:#b45309"\n>\n  <trace-view type="waterfall" active></trace-view>\n  <trace-view type="flame"></trace-view>\n  <trace-view type="service"></trace-view>\n${ruleLines}\n</trace-visualizer>`,
           'html',
         );
       }
@@ -1220,7 +1219,7 @@ registerView({
         Client: kClient.value,
         Internal: kInternal.value,
       };
-      viz.setAttribute('kind-colors', JSON.stringify(kindColors));
+      setKindColors(viz, kindColors);
       viz.refreshTheme();
 
       const themeAttr = modeSel.value ? ` theme="${modeSel.value}"` : '';
@@ -1231,7 +1230,7 @@ registerView({
 
       setCodeBlock(
         codeEl,
-        `<style>\n  #my-trace {\n${cssLines.join('\n')}\n  }\n</style>\n\n<trace-visualizer\n  id="my-trace"${themeAttr}\n  data-url="./data/incident-cascade.json"\n  show-legend\n  kind-colors='${JSON.stringify(kindColors)}'\n></trace-visualizer>`,
+        `<style>\n  #my-trace {\n${cssLines.join('\n')}\n  }\n</style>\n\n<trace-visualizer\n  id="my-trace"${themeAttr}\n  data-url="./data/incident-cascade.json"\n  show-legend\n>\n${kindRuleLines([], kindColors).join('\n')}\n</trace-visualizer>`,
         'html',
       );
     }

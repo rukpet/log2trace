@@ -99,7 +99,7 @@ test.describe('Element lifecycle, carriers & theming', () => {
     await expect(viz.locator('[part="filter-bar"]')).toBeHidden();
   });
 
-  test('theme attributes, prefers-color-scheme, kind-colors, and --l2t-* tokens resolve in Shadow DOM', async ({ page, harness }) => {
+  test('theme attributes, prefers-color-scheme, <span-kind-rule color>, and --l2t-* tokens resolve in Shadow DOM', async ({ page, harness }) => {
     await harness.openBlank();
     const viz = await harness.mount({
       attrs: { height: '480', 'show-legend': '' },
@@ -134,12 +134,39 @@ test.describe('Element lifecycle, carriers & theming', () => {
     });
     await expect.poll(hostBg).toBe('rgb(12, 34, 56)');
 
-    // kind-colors attribute sets --l2t-color-kindServer on the host element
+    // <span-kind-rule color> sets --l2t-color-kindServer on the host element, and follows changes and removal
+    const kindServerVar = (): Promise<string> =>
+      viz.evaluate((el) => getComputedStyle(el).getPropertyValue('--l2t-color-kindServer').trim());
+    const defaultKindServer = await kindServerVar();
+    await viz.evaluate((el) => {
+      const rule = document.createElement('span-kind-rule');
+      rule.id = 'server-color';
+      rule.setAttribute('kind', 'Server');
+      rule.setAttribute('color', 'rgb(1, 2, 3)');
+      el.appendChild(rule);
+    });
+    await expect.poll(kindServerVar).toBe('rgb(1, 2, 3)');
+    await viz.evaluate((el) => el.querySelector('#server-color')?.setAttribute('color', 'rgb(4, 5, 6)'));
+    await expect.poll(kindServerVar).toBe('rgb(4, 5, 6)');
+
+    // a second colour for the same kind is ignored, with a warning
+    const warnings: string[] = [];
+    page.on('console', (message) => { if (message.type() === 'warning') warnings.push(message.text()); });
+    await viz.evaluate((el) => {
+      const rule = document.createElement('span-kind-rule');
+      rule.setAttribute('kind', 'server');
+      rule.setAttribute('color', 'rgb(7, 8, 9)');
+      el.appendChild(rule);
+    });
+    await expect.poll(() => warnings.some((text) => text.includes('more than one color for span kind server'))).toBe(true);
+    expect(await kindServerVar()).toBe('rgb(4, 5, 6)');
+
+    await viz.evaluate((el) => { for (const rule of el.querySelectorAll('span-kind-rule')) rule.remove(); });
+    await expect.poll(kindServerVar).toBe(defaultKindServer);
+
+    // the removed kind-colors attribute does nothing
     await viz.evaluate((el) => el.setAttribute('kind-colors', '{"Server":"rgb(1, 2, 3)"}'));
-    const kindServerVar = await viz.evaluate((el) =>
-      getComputedStyle(el).getPropertyValue('--l2t-color-kindServer').trim(),
-    );
-    expect(kindServerVar).toBe('rgb(1, 2, 3)');
+    expect(await kindServerVar()).toBe(defaultKindServer);
 
     // height and full-width layout attributes reflect on host box and classList
     const box = await viz.boundingBox();

@@ -5,7 +5,7 @@
  * effect: `<trace-visualizer>` (the trace view), `<trace-view>`
  * (declarative view tabs and per-view options), `<trace-filter>`
  * (declarative filter inputs), and `<span-kind-rule>` (declarative
- * span-kind classification rules). After import the component can be
+ * span-kind classification rules and span-kind colours). After import the component can be
  * used directly from HTML, or driven programmatically via the exports
  * below, which include everything the headless `log2trace-ui/core` entry offers and the types of the
  * `log2trace-ui/mapping` and `log2trace-ui/insights` entries. The mapping functions themselves
