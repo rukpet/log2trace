@@ -101,14 +101,10 @@ Customize filtering and span metadata directly in HTML using child elements:
 
 ```html
 <trace-visualizer data-url="./logs.json" ...>
-  <!-- Classify span kinds based on log properties -->
-  <!-- (an optional color also sets the colour of that kind) -->
+  <!-- Classify span kinds based on log properties (optional color overrides the kind's color) -->
   <span-kind-rule match-field="layer" match-value="controller" kind="Server" color="#2e7d32"></span-kind-rule>
   <span-kind-rule match-field="layer" match-value="client" kind="Client"></span-kind-rule>
   <span-kind-rule match-field="worker" match-value="queue-consumer" kind="Consumer"></span-kind-rule>
-
-  <!-- Colour a span kind without classifying anything (no match) -->
-  <span-kind-rule kind="Internal" color="#5a7fa6"></span-kind-rule>
 
   <!-- Interactive filter bar inputs -->
   <trace-filter field="*" label="Search" type="text" source="local" placeholder="Search all fields..."></trace-filter>
@@ -116,8 +112,6 @@ Customize filtering and span metadata directly in HTML using child elements:
   <trace-filter field="hasError" label="Errors Only" type="checkbox" source="local"></trace-filter>
 </trace-visualizer>
 ```
-
-**Span-kind colours.** The `color` attribute of a `<span-kind-rule>` sets the colour of its `kind`, which can be a name (`Server`, any case) or a number (`2`). A rule with `kind` and `color` but no match only colours the kind; use it for OTel trace data, whose spans already have kinds. When several rules colour the same kind, the first one in the page wins and the element logs a warning. Colours update live when the rules change.
 
 ---
 
