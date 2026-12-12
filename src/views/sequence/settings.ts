@@ -4,7 +4,7 @@
  * Headless: no DOM, no browser globals.
  */
 
-import { choiceOption, numberOption, type ViewOptions } from '../../kit/view-options.ts';
+import { choiceOption, flagOption, numberOption, type ViewOptions } from '../../kit/view-options.ts';
 
 export type InternalSpanMode = 'auto' | 'hide' | 'show';
 export type ReturnArrowMode = 'all' | 'errors' | 'none';
@@ -21,7 +21,7 @@ export interface SequenceSettings {
   readonly foldMin: number;
   /** Row height in CSS pixels (`row-height` on `<trace-view type="sequence">`, or `row-height` / `rowHeight`). Default `28`, clamped to `[18, 48]`. */
   readonly rowHeight: number;
-  /** Whether plain wheel zooms density (`wheel-zoom` on `<trace-view type="sequence">`, or `wheel-zoom` / `wheelZoom`). Default `false`. */
+  /** Whether plain wheel zooms density (`wheel-zoom` on `<trace-view type="sequence">` or `<trace-visualizer>`). Default `false`. */
   readonly wheelZoom: boolean;
 }
 
@@ -99,10 +99,7 @@ export function readSequenceSettings(options: ViewOptions): SequenceSettings {
     ? Math.min(48, Math.max(18, rawRowHeight))
     : DEFAULT_SEQUENCE_SETTINGS.rowHeight;
 
-  const ownWheelZoom = options.viewAttribute?.('wheel-zoom');
-  const wheelZoom = ownWheelZoom != null
-    ? ownWheelZoom !== 'false'
-    : (options.attribute('wheel-zoom') !== null || options.config.wheelZoom === true);
+  const wheelZoom = flagOption(options, 'wheel-zoom');
 
   return {
     internal,
