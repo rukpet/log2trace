@@ -422,6 +422,38 @@ export const FINTECH_LOG_RULES = [
   { match: { component: 'internal-worker' }, kind: 'Internal' },
 ];
 
+/**
+ * Colour span kinds on a live visualizer with colour-only `<span-kind-rule kind color>` children.
+ * Replaces the ones this helper added before; `null` (or `{}`) just removes them.
+ */
+export function setKindColors(viz, colors) {
+  for (const rule of [...viz.querySelectorAll('span-kind-rule[data-demo-color]')]) rule.remove();
+  for (const [kind, color] of Object.entries(colors ?? {})) {
+    const rule = document.createElement('span-kind-rule');
+    rule.setAttribute('data-demo-color', '');
+    rule.setAttribute('kind', kind);
+    rule.setAttribute('color', color);
+    viz.appendChild(rule);
+  }
+}
+
+/**
+ * The `<span-kind-rule>` lines of a snippet: each rule, with the colour of its kind on the first rule
+ * of that kind, then a colour-only line for every coloured kind that has no rule.
+ */
+export function kindRuleLines(rules = [], colors = {}, indent = '  ') {
+  const pending = new Map(Object.entries(colors ?? {}));
+  const lines = rules.map((rule) => {
+    const [[field, value]] = Object.entries(rule.match);
+    const color = pending.get(rule.kind);
+    pending.delete(rule.kind);
+    const colorAttr = color ? ` color="${color}"` : '';
+    return `${indent}<span-kind-rule kind="${rule.kind}" match-field="${field}" match-value="${value}"${colorAttr}></span-kind-rule>`;
+  });
+  for (const [kind, color] of pending) lines.push(`${indent}<span-kind-rule kind="${kind}" color="${color}"></span-kind-rule>`);
+  return lines;
+}
+
 export const FINTECH_LOG_CONFIG = {
   traceIdField: 'trace.id',
   spanGroupFields: ['service.name', 'operation'],

@@ -399,7 +399,7 @@
 
             <label class="ctrl-check">
               <input type="checkbox" id="pg-custom-colors">
-              <span>Override <code>kind-colors</code></span>
+              <span>Override span-kind <code>color</code>s</span>
             </label>
 
             <div id="pg-colors-grid" class="pg-color-row" hidden>
@@ -527,6 +527,8 @@
     FINTECH_LOG_CONFIG,
     FINTECH_LOG_RULES,
     syncVisualizerThemes,
+    setKindColors,
+    kindRuleLines,
   } from './guide.js';
 
   initGuideShell();
@@ -856,17 +858,7 @@
 
     const customColorsOn = $('pg-custom-colors').checked;
     $('pg-colors-grid').hidden = !customColorsOn;
-    if (customColorsOn) {
-      viz.setAttribute('kind-colors', JSON.stringify({
-        Server: $('pg-kc-server').value,
-        Client: $('pg-kc-client').value,
-        Internal: $('pg-kc-internal').value,
-        Producer: $('pg-kc-producer').value,
-        Consumer: $('pg-kc-consumer').value,
-      }));
-    } else {
-      viz.removeAttribute('kind-colors');
-    }
+    setKindColors(viz, readKindColorInputs());
     viz.refreshTheme();
 
     // Views
@@ -934,6 +926,18 @@
     renderGeneratedCode(enabledViews, activeFilters);
   }
 
+  /** The span-kind colours of the "Override" pickers, or `null` when the override is off. */
+  function readKindColorInputs() {
+    if (!$('pg-custom-colors').checked) return null;
+    return {
+      Server: $('pg-kc-server').value,
+      Client: $('pg-kc-client').value,
+      Internal: $('pg-kc-internal').value,
+      Producer: $('pg-kc-producer').value,
+      Consumer: $('pg-kc-consumer').value,
+    };
+  }
+
   function renderGeneratedCode(enabledViews, activeFilters) {
     lastCodeArgs = [enabledViews, activeFilters];
     const source = $('pg-source').value;
@@ -982,7 +986,6 @@
     if ($('pg-detail-w').value !== '40%') hostAttrs.push(`  detail-panel-width="${$('pg-detail-w').value}"`);
     if ($('pg-legend').checked) hostAttrs.push(`  show-legend`);
     if ($('pg-wheel-zoom').checked) hostAttrs.push(`  wheel-zoom`);
-    if ($('pg-custom-colors').checked) hostAttrs.push(`  kind-colors='${viz.getAttribute('kind-colors')}'`);
     if (customCssVars) {
       hostAttrs.push(`  style="--l2t-color-background:${customCssVars.bg}; --l2t-color-surface:${customCssVars.surface}; --l2t-color-accent:${customCssVars.accent}"`);
     }
@@ -1004,12 +1007,7 @@
       const pairs = Object.entries(f).map(([k, v]) => (v === '' ? k : `${k}="${v}"`)).join(' ');
       childrenLines.push(`  <trace-filter ${pairs}></trace-filter>`);
     }
-    if (cfg?.spanKindRules) {
-      for (const rule of cfg.spanKindRules) {
-        const [[field, value]] = Object.entries(rule.match);
-        childrenLines.push(`  <span-kind-rule kind="${rule.kind}" match-field="${field}" match-value="${value}"></span-kind-rule>`);
-      }
-    }
+    childrenLines.push(...kindRuleLines(cfg?.spanKindRules ?? [], readKindColorInputs() ?? {}));
 
     const inner = childrenLines.length ? `\n${childrenLines.join('\n')}\n` : '';
     const htmlOut = `<script type="module" src="https://unpkg.com/log2trace-ui/dist/log2trace.min.js"><\/script>\n\n<trace-visualizer\n${hostAttrs.join('\n')}\n>${inner}</trace-visualizer>`;

@@ -14,8 +14,9 @@
  * transform attributes are given) or from external filters and `fetchCallback`. With `auto-mapping`,
  * raw logs without a complete mapping get one inferred from their contents (once; the "Mapping"
  * button shows what was chosen, and `mapping-applied` and `mapping` report it). Configuration is
- * the set of attributes and `<trace-filter>` and `<span-kind-rule>` children, plus `theme`
- * (`light`, `dark`, default follows the page), `wheel-zoom`, `gutter-width`, `kind-colors`, and
+ * the set of attributes and `<trace-filter>` and `<span-kind-rule>` children (whose `color` sets the
+ * colour of its span kind), plus `theme` (`light`, `dark`, default follows the page), `wheel-zoom`,
+ * `gutter-width`, and
  * `view` (the current view). The available views, their order, optional tab labels, initial
  * `active` tab, and per-view options are declared through `<trace-view>` children (with more
  * than one, tabs appear; with none, the primary `waterfall` view is shown).
@@ -73,7 +74,7 @@ import { createViewTabs, type ViewTabs } from '../shell/view-tabs.ts';
 import type { WaterfallController } from '../views/waterfall/controller.ts';
 import type { PainterStats, WaterfallPainter } from '../views/waterfall/paint/dom.ts';
 import { WaterfallView, waterfallDefinition } from '../views/waterfall/view.ts';
-import { isTransformReady, kindColorOverrides, mergeConfig, readConfig, readViews, type TraceVisualizerConfig } from './config.ts';
+import { isTransformReady, mergeConfig, readConfig, readKindColors, readViews, type TraceVisualizerConfig } from './config.ts';
 import { fetchJson, indexLogs, indexPayload, needsMappingApi, payloadToIndex } from './data-source.ts';
 import { FilterController } from './filter-controller.ts';
 import { filterBarLoader } from './filter-loader.ts';
@@ -126,7 +127,7 @@ const OBSERVED = [
   'trace-id-field', 'span-group-fields', 'span-name-field', 'service-name-field', 'timestamp-field',
   'end-time-field', 'parent-span-id-field', 'parent-span-lookup-fields', 'span-id-field', 'status-code-field', 'default-span-kind',
   'height', 'span-height', 'span-padding', 'gutter-width', 'show-legend', 'full-width', 'detail-panel-width',
-  'kind-colors', 'color-scheme', 'auto-fetch', 'auto-mapping', 'mapping-advisor', 'insights', 'insights-advisor',
+  'auto-fetch', 'auto-mapping', 'mapping-advisor', 'insights', 'insights-advisor',
 ];
 
 /** The attributes that say how logs map to spans, and `auto-mapping`. */
@@ -236,7 +237,9 @@ export class TraceVisualizerElement extends HTMLElement {
   private recoveryScheduled = false;
   private apiSelecting = false;
   private appliedHeight: number | undefined;
-  private appliedKindVars = new Set<string>();
+  private appliedKindVars = new Map<string, string>();
+  /** The duplicate span-kind colours last warned about, so the same warning is not repeated on every change. */
+  private warnedKindDuplicates = '';
   private tabsKey = '';
   private pendingConfig = false;
   private pendingTabs = false;
@@ -1029,7 +1032,7 @@ export class TraceVisualizerElement extends HTMLElement {
     if (config.fullWidth !== undefined) this.classList.toggle('full-width', config.fullWidth);
     this.detail.setWidth(config.detailPanelWidth);
     this.applyHeight(config.height);
-    this.applyKindColors(config.kindColors);
+    this.applyKindColors();
     this.active?.view.optionsChanged();
     this.filters.configure();
     this.insightsController.configure();
@@ -1041,15 +1044,26 @@ export class TraceVisualizerElement extends HTMLElement {
     this.style.height = height !== undefined && height > 0 ? `${height}px` : '';
   }
 
-  /** Span-kind colours become custom properties on the host, which the theme tokens inherit. */
-  private applyKindColors(colors: Record<string, string> | undefined): void {
+  /**
+   * Span-kind colours (the `color` of `<span-kind-rule>` children) become custom properties on the host,
+   * which the theme tokens inherit. A kind coloured twice keeps its first colour, with a warning.
+   */
+  private applyKindColors(): void {
+    const { overrides, duplicates } = readKindColors(this);
+    const warning = duplicates.join(', ');
+    if (warning !== '' && warning !== this.warnedKindDuplicates) {
+      console.warn(`<span-kind-rule>: more than one color for span kind ${warning}; the first one is used.`);
+    }
+    this.warnedKindDuplicates = warning;
     const next = new Map<string, string>();
-    for (const [token, color] of kindColorOverrides(colors)) next.set(cssVariableName(vars.color[token]), color);
-    const unchanged = next.size === this.appliedKindVars.size && [...next.keys()].every((name) => this.appliedKindVars.has(name));
-    for (const name of this.appliedKindVars) if (!next.has(name)) this.style.removeProperty(name);
-    for (const [name, color] of next) this.style.setProperty(name, color);
-    this.appliedKindVars = new Set(next.keys());
-    if (!unchanged || next.size > 0) this.refreshTheme();
+    for (const [token, color] of overrides) next.set(cssVariableName(vars.color[token]), color);
+    const unchanged = next.size === this.appliedKindVars.size
+      && [...next].every(([name, color]) => this.appliedKindVars.get(name) === color);
+    if (unchanged) return;
+    for (const name of this.appliedKindVars.keys()) if (!next.has(name)) this.style.removeProperty(name);
+    for (const [name, color] of next) if (this.appliedKindVars.get(name) !== color) this.style.setProperty(name, color);
+    this.appliedKindVars = next;
+    this.refreshTheme();
   }
 
   // ---------------------------------------------------------------------------

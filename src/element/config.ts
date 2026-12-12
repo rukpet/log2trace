@@ -5,7 +5,8 @@
  * Every field maps to a kebab-case attribute. The transform fields say how raw logs become
  * spans (the headless `TransformConfig`), the rest is display and data-source behaviour. The
  * programmatic `config` property wins over attributes, field by field, as it always did.
- * Declared `<trace-view>` children are read separately via {@link readViews}.
+ * Declared `<trace-view>` children are read separately via {@link readViews}, and span-kind
+ * colours (the `color` of `<span-kind-rule>` children) via {@link readKindColors}.
  *
  * Nothing here touches the DOM beyond reading attributes from what it is given, so it is tested
  * in Node with plain objects.
@@ -35,8 +36,6 @@ export interface TraceVisualizerConfig extends Partial<TransformConfig> {
   fullWidth?: boolean;
   /** CSS width of the detail panel. */
   detailPanelWidth?: string;
-  /** Colour by span kind (a kind number or name to a CSS colour). */
-  kindColors?: Record<string, string>;
   /** Whether a change of an external filter fetches at once (default) or waits for the Search button. */
   autoFetch?: boolean;
   /** The filter fields. */
@@ -154,15 +153,6 @@ export function readConfig(source: AttributeSource): TraceVisualizerConfig {
     const value = source.getAttribute(name);
     return value !== null ? value !== 'false' : undefined;
   };
-  const json = (name: string): Record<string, string> | undefined => {
-    const value = source.getAttribute(name);
-    if (!value) return undefined;
-    try {
-      return JSON.parse(value) as Record<string, string>;
-    } catch {
-      return undefined;
-    }
-  };
   const set = <K extends keyof TraceVisualizerConfig>(key: K, value: TraceVisualizerConfig[K]): void => {
     if (value !== undefined) config[key] = value;
   };
@@ -203,7 +193,6 @@ export function readConfig(source: AttributeSource): TraceVisualizerConfig {
   set('showLegend', bool('show-legend'));
   set('fullWidth', bool('full-width'));
   set('detailPanelWidth', str('detail-panel-width'));
-  set('kindColors', json('kind-colors') ?? json('color-scheme'));
   set('autoFetch', bool('auto-fetch'));
   set('autoMapping', bool('auto-mapping'));
   set('mappingAdvisor', str('mapping-advisor'));
@@ -238,22 +227,53 @@ export function mergeConfig(fromAttributes: TraceVisualizerConfig, programmatic:
   return config;
 }
 
-/**
- * Colour overrides for span kinds as `[token, colour]` pairs. Keys are the kind number (`"2"`) or
- * its name (`"Server"`, any case); anything else is skipped.
- */
-export function kindColorOverrides(colors: Record<string, string> | undefined): Array<[ColorToken, string]> {
-  const result: Array<[ColorToken, string]> = [];
-  if (colors === undefined) return result;
-  for (const [key, color] of Object.entries(colors)) {
-    let kind: number | undefined;
-    if (/^\d+$/.test(key)) kind = Number(key);
-    else {
-      const named = Object.entries(SpanKind).find(([name, value]) => typeof value === 'number' && name.toLowerCase() === key.toLowerCase());
-      kind = named === undefined ? undefined : Number(named[1]);
-    }
-    if (kind === undefined || kind < 0 || kind >= KIND_TOKENS.length || typeof color !== 'string') continue;
-    result.push([KIND_TOKENS[kind], color]);
+/** The span kind a `kind` value names: its number (`"2"`) or its name (`"Server"`, any case); `undefined` for anything else. */
+function kindIndex(key: string): number | undefined {
+  let kind: number | undefined;
+  if (/^\d+$/.test(key)) kind = Number(key);
+  else {
+    const named = Object.entries(SpanKind).find(([name, value]) => typeof value === 'number' && name.toLowerCase() === key.toLowerCase());
+    kind = named === undefined ? undefined : Number(named[1]);
   }
-  return result;
+  return kind !== undefined && kind >= 0 && kind < KIND_TOKENS.length ? kind : undefined;
+}
+
+/** The span-kind colours declared by `<span-kind-rule color>` children. */
+export interface KindColors {
+  /** Colour overrides as `[token, colour]` pairs, at most one per kind. */
+  readonly overrides: Array<[ColorToken, string]>;
+  /** The `kind` values of rules whose colour was ignored because an earlier rule already coloured that kind. */
+  readonly duplicates: string[];
+}
+
+function isValidCssColor(color: string): boolean {
+  return typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || CSS.supports('color', color);
+}
+
+/**
+ * Read the span-kind colours from the `color` attribute of `<span-kind-rule>` children, in document
+ * order. A rule needs a `kind` (number or name, any case) and a valid CSS `color`; a match is not
+ * needed, so `<span-kind-rule kind="Internal" color="...">` only colours a kind. The first colour of
+ * a kind wins and the later ones are reported in `duplicates`.
+ */
+export function readKindColors(source: AttributeSource): KindColors {
+  const overrides: Array<[ColorToken, string]> = [];
+  const duplicates: string[] = [];
+  const colored = new Set<number>();
+  for (let i = 0; i < source.children.length; i++) {
+    const child = source.children[i];
+    if (child.tagName.toLowerCase() !== 'span-kind-rule') continue;
+    const kind = child.getAttribute('kind')?.trim();
+    const color = child.getAttribute('color')?.trim();
+    if (!kind || !color || !isValidCssColor(color)) continue;
+    const index = kindIndex(kind);
+    if (index === undefined) continue;
+    if (colored.has(index)) {
+      duplicates.push(kind);
+      continue;
+    }
+    colored.add(index);
+    overrides.push([KIND_TOKENS[index], color]);
+  }
+  return { overrides, duplicates };
 }

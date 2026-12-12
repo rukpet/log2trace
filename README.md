@@ -101,8 +101,8 @@ Customize filtering and span metadata directly in HTML using child elements:
 
 ```html
 <trace-visualizer data-url="./logs.json" ...>
-  <!-- Classify span kinds based on log properties -->
-  <span-kind-rule match-field="layer" match-value="controller" kind="Server"></span-kind-rule>
+  <!-- Classify span kinds based on log properties (optional color overrides the kind's color) -->
+  <span-kind-rule match-field="layer" match-value="controller" kind="Server" color="#2e7d32"></span-kind-rule>
   <span-kind-rule match-field="layer" match-value="client" kind="Client"></span-kind-rule>
   <span-kind-rule match-field="worker" match-value="queue-consumer" kind="Consumer"></span-kind-rule>
 

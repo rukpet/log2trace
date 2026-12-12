@@ -36,12 +36,13 @@
         end-time-field="fin"
         status-code-field="err.code"
         parent-span-lookup-fields="ctx.from,ctx.up"
-        default-span-kind="Internal"
-        kind-colors='{"Server":"#5b8c5a","Client":"#c9822f","Producer":"#8e5c9a","Consumer":"#b8503f","Internal":"#5a7fa6","Unspecified":"#8a8178"}'>
-      <span-kind-rule kind="Server" match-field="ctx.k" match-value="srv"></span-kind-rule>
-      <span-kind-rule kind="Client" match-field="ctx.k" match-value="cli"></span-kind-rule>
-      <span-kind-rule kind="Producer" match-field="ctx.k" match-value="pub"></span-kind-rule>
-      <span-kind-rule kind="Consumer" match-field="ctx.k" match-value="sub"></span-kind-rule>
+        default-span-kind="Internal">
+      <span-kind-rule kind="Server" match-field="ctx.k" match-value="srv" color="#5b8c5a"></span-kind-rule>
+      <span-kind-rule kind="Client" match-field="ctx.k" match-value="cli" color="#c9822f"></span-kind-rule>
+      <span-kind-rule kind="Producer" match-field="ctx.k" match-value="pub" color="#8e5c9a"></span-kind-rule>
+      <span-kind-rule kind="Consumer" match-field="ctx.k" match-value="sub" color="#b8503f"></span-kind-rule>
+      <span-kind-rule kind="Internal" color="#5a7fa6"></span-kind-rule>
+      <span-kind-rule kind="Unspecified" color="#8a8178"></span-kind-rule>
 
       <trace-filter field="@t" label="Time range" type="datetime-range" source="external" width="300"></trace-filter>
       <trace-filter field="svc.n" label="Services" type="multiselect" source="external" target="log" options-source="auto" width="170" placeholder="All services"></trace-filter>
