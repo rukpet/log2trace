@@ -164,6 +164,16 @@ test.describe('Element lifecycle, carriers & theming', () => {
     await viz.evaluate((el) => { for (const rule of el.querySelectorAll('span-kind-rule')) rule.remove(); });
     await expect.poll(kindServerVar).toBe(defaultKindServer);
 
+    // an invalid CSS color is skipped so the theme fallback stays intact
+    await viz.evaluate((el) => {
+      const rule = document.createElement('span-kind-rule');
+      rule.setAttribute('kind', 'Server');
+      rule.setAttribute('color', 'not-a-color');
+      el.appendChild(rule);
+    });
+    expect(await kindServerVar()).toBe(defaultKindServer);
+    await viz.evaluate((el) => { for (const rule of el.querySelectorAll('span-kind-rule')) rule.remove(); });
+
     // the removed kind-colors attribute does nothing
     await viz.evaluate((el) => el.setAttribute('kind-colors', '{"Server":"rgb(1, 2, 3)"}'));
     expect(await kindServerVar()).toBe(defaultKindServer);

@@ -246,9 +246,13 @@ export interface KindColors {
   readonly duplicates: string[];
 }
 
+function isValidCssColor(color: string): boolean {
+  return typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || CSS.supports('color', color);
+}
+
 /**
  * Read the span-kind colours from the `color` attribute of `<span-kind-rule>` children, in document
- * order. A rule needs a `kind` (number or name, any case) and a non-empty `color`; a match is not
+ * order. A rule needs a `kind` (number or name, any case) and a valid CSS `color`; a match is not
  * needed, so `<span-kind-rule kind="Internal" color="...">` only colours a kind. The first colour of
  * a kind wins and the later ones are reported in `duplicates`.
  */
@@ -261,7 +265,7 @@ export function readKindColors(source: AttributeSource): KindColors {
     if (child.tagName.toLowerCase() !== 'span-kind-rule') continue;
     const kind = child.getAttribute('kind')?.trim();
     const color = child.getAttribute('color')?.trim();
-    if (!kind || !color) continue;
+    if (!kind || !color || !isValidCssColor(color)) continue;
     const index = kindIndex(kind);
     if (index === undefined) continue;
     if (colored.has(index)) {

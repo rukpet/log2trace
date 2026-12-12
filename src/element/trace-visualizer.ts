@@ -237,7 +237,7 @@ export class TraceVisualizerElement extends HTMLElement {
   private recoveryScheduled = false;
   private apiSelecting = false;
   private appliedHeight: number | undefined;
-  private appliedKindVars = new Set<string>();
+  private appliedKindVars = new Map<string, string>();
   /** The duplicate span-kind colours last warned about, so the same warning is not repeated on every change. */
   private warnedKindDuplicates = '';
   private tabsKey = '';
@@ -1057,11 +1057,13 @@ export class TraceVisualizerElement extends HTMLElement {
     this.warnedKindDuplicates = warning;
     const next = new Map<string, string>();
     for (const [token, color] of overrides) next.set(cssVariableName(vars.color[token]), color);
-    const unchanged = next.size === this.appliedKindVars.size && [...next.keys()].every((name) => this.appliedKindVars.has(name));
-    for (const name of this.appliedKindVars) if (!next.has(name)) this.style.removeProperty(name);
-    for (const [name, color] of next) this.style.setProperty(name, color);
-    this.appliedKindVars = new Set(next.keys());
-    if (!unchanged || next.size > 0) this.refreshTheme();
+    const unchanged = next.size === this.appliedKindVars.size
+      && [...next].every(([name, color]) => this.appliedKindVars.get(name) === color);
+    if (unchanged) return;
+    for (const name of this.appliedKindVars.keys()) if (!next.has(name)) this.style.removeProperty(name);
+    for (const [name, color] of next) if (this.appliedKindVars.get(name) !== color) this.style.setProperty(name, color);
+    this.appliedKindVars = next;
+    this.refreshTheme();
   }
 
   // ---------------------------------------------------------------------------
